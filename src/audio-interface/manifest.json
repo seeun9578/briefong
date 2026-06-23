@@ -1,0 +1,22 @@
+{
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": [
+        "src/parser/domParser.js",
+        "src/parser/mutationWatcher.js",
+        "src/heuristic/noiseFilter.js",
+        "src/heuristic/scoreCalculator.js",
+        "src/dom-builder/virtualDom.js",
+        "src/dom-builder/tabindexManager.js",
+
+        "src/audio-interface/pageBriefing.js",
+        "src/audio-interface/shortcutHandler.js",
+        "src/audio-interface/performanceTracker.js",
+
+        "extension/content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
