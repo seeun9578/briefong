@@ -10,23 +10,28 @@
  * 4. Virtual DOM 생성/마운트
  * 5. CDA_VIEW_MOUNTED 이벤트 발생
  * 6. 임정윤 pageBriefing/shortcut/performanceTracker 자동 실행
+ *
+ * 핵심:
+ * - beforeMetrics는 접근성 뷰 생성 전에 측정해야 한다.
+ * - CDA_VIEW_MOUNTED 이벤트 detail에 beforeMetrics를 같이 넣어야 한다.
  */
 
 function runPipeline(mode) {
   mode = mode || "product";
 
-  // 1. 하서현 parser
+  // 1. 하서현 파서 실행
   const nodeFeatures = CDAParser.parseDOM(document.body, {
     mode: mode
   });
 
-  // 2. 홍세은 heuristic
+  // 2. 홍세은 점수 계산 실행
   const scoredNodes = CDAHeuristic.calculateScores(nodeFeatures, {
     mode: mode
   });
 
   // 3. 접근성 뷰 생성 전 before 측정
-  //    이 시점에는 아직 cda-root가 없으므로 원본 페이지 기준 측정이 가능하다.
+  // 이 시점이 가장 중요함.
+  // 접근성 뷰가 붙기 전에 측정해야 기존 원본 페이지 기준 값이 된다.
   const beforeMetrics =
     window.CDAPerformanceTracker &&
     typeof window.CDAPerformanceTracker.captureBeforeMetrics === "function"
@@ -49,7 +54,7 @@ function runPipeline(mode) {
   // 6. tabindex 적용
   CDADomBuilder.applyTabIndex(viewContext.root, viewContext.targetMap);
 
-  // 7. CDA_STATE 저장
+  // 7. 전역 상태 저장
   window.CDA_STATE = {
     isEnabled: true,
     mode: mode,
@@ -60,7 +65,7 @@ function runPipeline(mode) {
   };
 
   // 8. 접근성 뷰 mount 완료 이벤트 발생
-  //    임정윤의 pageBriefing.js, shortcutHandler.js, performanceTracker.js가 이 이벤트를 듣고 자동 실행된다.
+  // 임정윤 pageBriefing, shortcutHandler, performanceTracker가 이 이벤트를 받아 실행된다.
   document.dispatchEvent(
     new CustomEvent("CDA_VIEW_MOUNTED", {
       detail: {
