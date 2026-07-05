@@ -124,8 +124,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'REPLAY_BRIEFING') {
-    if (window.CDABriefing) {
-      window.CDABriefing.replayBriefing();
+    const briefingModule = window.CDAPageBriefing || window.CDABriefing;
+    if (briefingModule && typeof briefingModule.replayBriefing === 'function') {
+      briefingModule.replayBriefing();
     }
     sendResponse({ status: 'replayed' });
   }
