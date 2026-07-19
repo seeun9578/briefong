@@ -1,0 +1,429 @@
+/**
+ * src/audio-interface/reviewAnalyzer.js
+ * 담당: 정연진
+ *
+ * 쿠팡 별점 + 리뷰 추출 + AI 분석
+ * 전략 우선순위:
+ *   별점/개수 - JSON-LD → 선택자 → DOM 텍스트 워크 → 페이지 전체 regex
+ *   리뷰 텍스트 - 상품평 탭 클릭 → 스크롤 → 리스트 아이템 탐색 → 광범위 폴백
+ */
+(function () {
+  'use strict';
+
+  // ── TTS ──────────────────────────────────────────────────────────────────────
+  function speak(text) {
+    if (!text || !text.trim()) return;
+    speechSynthesis.cancel();
+    var utt = new SpeechSynthesisUtterance(text.trim());
+    utt.lang = 'ko-KR'; utt.rate = 1.0;
+    speechSynthesis.speak(utt);
+    var el = document.getElementById('cda-briefing') || document.getElementById('cda-status-message');
+    if (el) el.textContent = text.trim();
+  }
+
+  // ── 1순위: JSON-LD 구조화 데이터에서 별점/리뷰 수 추출 ─────────────────────
+  function extractFromStructuredData() {
+    var scripts = document.querySelectorAll('script[type="application/ld+json"]');
+    for (var i = 0; i < scripts.length; i++) {
+      try {
+        var raw = scripts[i].textContent || scripts[i].innerHTML || '';
+        var data = JSON.parse(raw);
+        var items = Array.isArray(data) ? data : [data];
+        for (var j = 0; j < items.length; j++) {
+          var item = items[j];
+          // 중첩 그래프 지원 (@graph)
+          if (item['@graph']) items = items.concat(item['@graph']);
+          if (item.aggregateRating) {
+            var ar = item.aggregateRating;
+            var rating = String(ar.ratingValue || ar['ratingValue'] || '').trim();
+            var count  = String(ar.reviewCount  || ar.ratingCount   || '').trim();
+            if (rating) {
+              console.log('[CDA][reviewAnalyzer] JSON-LD 별점:', rating, '개수:', count);
+              return { rating: rating, count: count };
+            }
+          }
+        }
+      } catch(e) {}
+    }
+    return null;
+  }
+
+  // ── 2순위: CSS 선택자 ────────────────────────────────────────────────────────
+  var RATING_SELECTORS = [
+    '.prod-rating__rate',
+    '.ratingValue',
+    '[itemprop="ratingValue"]',
+    '.sdp-review__average__info__score__current',
+    '[class*="ratingValue"]',
+    '[class*="rating-value"]',
+    '[class*="star-score"]',
+    '.rating-star-num',
+    '[class*="averageScore"]',
+    '[class*="average-score"]',
+    'em[class*="rating"]',
+    'strong[class*="rating"]',
+  ];
+
+  var COUNT_SELECTORS = [
+    '[itemprop="reviewCount"]',
+    '[itemprop="ratingCount"]',
+    '.sdp-review__average__info__count',
+    '[class*="review-count"]',
+    '[class*="reviewCount"]',
+    '[class*="total-count"]',
+    '.prod-rating__count',
+  ];
+
+  function extractStarRatingFromSelectors() {
+    for (var i = 0; i < RATING_SELECTORS.length; i++) {
+      try {
+        var el = document.querySelector(RATING_SELECTORS[i]);
+        if (!el) continue;
+        var t = (el.innerText || el.textContent || el.getAttribute('content') || '').trim();
+        var m = t.match(/([1-5][.,]\d)/);
+        if (m) return m[1].replace(',', '.');
+        m = t.match(/^([1-5])$/);
+        if (m) return m[1] + '.0';
+      } catch(e) {}
+    }
+    return null;
+  }
+
+  function extractCountFromSelectors() {
+    for (var i = 0; i < COUNT_SELECTORS.length; i++) {
+      try {
+        var el = document.querySelector(COUNT_SELECTORS[i]);
+        if (!el) continue;
+        var t = (el.innerText || el.textContent || el.getAttribute('content') || '').trim();
+        var m = t.match(/([\d,]+)/);
+        if (m && parseInt(m[1].replace(/,/g, '')) > 0) return m[1];
+      } catch(e) {}
+    }
+    return null;
+  }
+
+  // ── 3순위: DOM 텍스트 워크 ────────────────────────────────────────────────────
+  function extractStarRatingFromDomWalk() {
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+    var node;
+    while ((node = walker.nextNode())) {
+      var text = (node.textContent || '').trim();
+      // "4.7" 같은 단독 소수
+      if (/^[3-5]\.[0-9]$/.test(text)) {
+        var el = node.parentElement;
+        for (var d = 0; d < 6 && el && el !== document.body; d++) {
+          var info = ((el.className || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+          if (/rating|star|review|score|평점|별점|점수|리뷰/.test(info)) {
+            console.log('[CDA][reviewAnalyzer] DOM 워크 별점:', text);
+            return text;
+          }
+          el = el.parentElement;
+        }
+      }
+    }
+    return null;
+  }
+
+  // ── 4순위: 페이지 텍스트 regex ─────────────────────────────────────────────
+  function extractStarRatingFromPageText() {
+    var text = (document.body && document.body.innerText) || '';
+    // "평점 4.7" 또는 "4.7점" 패턴
+    var m = text.match(/평점\s*([3-5][.,]\d)/);
+    if (m) return m[1].replace(',', '.');
+    m = text.match(/([3-5][.,]\d)\s*점/);
+    if (m) return m[1].replace(',', '.');
+    return null;
+  }
+
+  function extractCountFromPageText() {
+    var text = (document.body && document.body.innerText) || '';
+    var m = text.match(/([\d,]+)\s*개의?\s*(?:리뷰|상품평|구매후기)/);
+    if (m) return m[1];
+    m = text.match(/(?:리뷰|상품평|구매후기)\s*([\d,]+)\s*개/);
+    return m ? m[1] : null;
+  }
+
+  // ── 통합 별점/리뷰 수 추출 ───────────────────────────────────────────────────
+  function extractRatingInfo() {
+    // 1순위: JSON-LD
+    var ld = extractFromStructuredData();
+    if (ld && ld.rating) return ld;
+
+    // 2순위: 선택자
+    var rating = extractStarRatingFromSelectors();
+    var count  = extractCountFromSelectors();
+
+    // 3순위: DOM 워크
+    if (!rating) rating = extractStarRatingFromDomWalk();
+
+    // 4순위: 페이지 텍스트
+    if (!rating) rating = extractStarRatingFromPageText();
+    if (!count)  count  = extractCountFromPageText();
+
+    console.log('[CDA][reviewAnalyzer] 별점:', rating, '리뷰 수:', count);
+    return { rating: rating || null, count: count || null };
+  }
+
+  // ── 리뷰 탭 클릭 ─────────────────────────────────────────────────────────────
+  var REVIEW_TAB_TEXTS = ['상품평', '리뷰', '구매후기', '평가', '리뷰/상품평'];
+
+  function clickReviewTab() {
+    // 텍스트로 찾기 (숫자 제거 후 매칭)
+    var candidates = Array.from(document.querySelectorAll('a, button, li[role="tab"], div[role="tab"], span[role="tab"], [class*="tab"]'));
+    var found = candidates.find(function(el) {
+      var t = (el.innerText || el.textContent || '').trim().replace(/[\s\(\d,\)]+$/, '').trim();
+      return REVIEW_TAB_TEXTS.indexOf(t) >= 0;
+    });
+    if (found) { found.click(); return true; }
+
+    // href로 찾기
+    var byHref = document.querySelector('[href="#sdpReview"], [href*="#review"], [href*="review"]');
+    if (byHref) { byHref.click(); return true; }
+
+    return false;
+  }
+
+  // ── 리뷰 섹션 루트 찾기 ──────────────────────────────────────────────────────
+  function findReviewSection() {
+    return document.querySelector('#sdpReview') ||
+           document.querySelector('[id*="sdpReview"]') ||
+           document.querySelector('[id*="review"]') ||
+           document.querySelector('[class*="sdp-review"]') ||
+           document.querySelector('[class*="review-section"]') ||
+           document.querySelector('[class*="reviewSection"]');
+  }
+
+  // ── 리뷰 텍스트 추출 ─────────────────────────────────────────────────────────
+  // 전략: 리뷰 섹션 내의 실제 리뷰 내용 블록만 추출
+  var REVIEW_ITEM_SELECTORS = [
+    // 쿠팡 알려진 선택자 (최우선)
+    '.sdp-review__article__list__review__content',
+    '.sdp-review__article__list__review__content__wrap',
+    // 부분 매칭
+    '[class*="article__list__review"]',
+    '[class*="reviewContent"]',
+    '[class*="review-content"]',
+    '[class*="review_content"]',
+    '[class*="reviewText"]',
+    '[class*="review-text"]',
+    '[class*="review_text"]',
+    '[class*="reviewBody"]',
+    '[class*="review-body"]',
+    // 일반적 패턴
+    '.review_detail_article',
+    '[class*="opinion-content"]',
+    '[class*="content-review"]',
+    'article[class*="review"] > *',
+  ];
+
+  function extractReviewTexts() {
+    // 1차: 정밀 선택자
+    for (var s = 0; s < REVIEW_ITEM_SELECTORS.length; s++) {
+      try {
+        var els = document.querySelectorAll(REVIEW_ITEM_SELECTORS[s]);
+        if (els.length < 1) continue;
+        var texts = [];
+        for (var i = 0; i < els.length; i++) {
+          var t = (els[i].innerText || els[i].textContent || '').replace(/\s+/g, ' ').trim();
+          if (isGoodReviewText(t)) texts.push(t);
+        }
+        var unique = dedupe(texts);
+        if (unique.length >= 2) {
+          console.log('[CDA][reviewAnalyzer] 선택자로 리뷰 추출:', unique.length, '개 (selector:', REVIEW_ITEM_SELECTORS[s] + ')');
+          return unique.slice(0, 5);
+        }
+      } catch(e) {}
+    }
+
+    // 2차: 리뷰 섹션 내 li/p/article 탐색
+    var section = findReviewSection();
+    if (section) {
+      var blockEls = section.querySelectorAll('li, p, article, [class*="item"], [class*="card"]');
+      var texts2 = [];
+      for (var j = 0; j < blockEls.length; j++) {
+        // 직접 텍스트 노드 합산 (자식 중복 방지)
+        var direct = '';
+        blockEls[j].childNodes.forEach(function(node) {
+          if (node.nodeType === 3) direct += node.textContent;
+        });
+        direct = direct.replace(/\s+/g, ' ').trim();
+        // innerText도 시도
+        var full = (blockEls[j].innerText || '').replace(/\s+/g, ' ').trim();
+        var candidate = direct.length > 20 ? direct : full;
+        if (isGoodReviewText(candidate)) texts2.push(candidate);
+      }
+      var unique2 = dedupe(texts2);
+      if (unique2.length >= 2) {
+        console.log('[CDA][reviewAnalyzer] 섹션 내 블록 탐색 리뷰:', unique2.length, '개');
+        return unique2.slice(0, 5);
+      }
+    }
+
+    // 3차: 페이지 하단 전체에서 한국어 텍스트 블록 탐색
+    var allBlocks = document.querySelectorAll('p, li');
+    var texts3 = [];
+    for (var k = 0; k < allBlocks.length; k++) {
+      var t = (allBlocks[k].innerText || '').replace(/\s+/g, ' ').trim();
+      if (isGoodReviewText(t)) texts3.push(t);
+    }
+    var unique3 = dedupe(texts3);
+    console.log('[CDA][reviewAnalyzer] 전체 페이지 탐색 리뷰:', unique3.length, '개');
+    return unique3.slice(0, 5);
+  }
+
+  function isGoodReviewText(t) {
+    if (!t || t.length < 20 || t.length > 500) return false;
+    if (!/[가-힣]{5,}/.test(t)) return false;
+    // 가격/버튼/네비 등 제거
+    if (/^(원|배송|로켓|쿠팡|홈|마이|카트|찜|공유|신고|답변|도움이|개의 댓글)/.test(t)) return false;
+    if (/^\d+[,\d]*원$/.test(t)) return false;
+    return true;
+  }
+
+  function dedupe(arr) {
+    return arr.filter(function(v, i, a) { return a.indexOf(v) === i; });
+  }
+
+  // ── 탭 클릭 → 스크롤 → 재시도 추출 ─────────────────────────────────────────
+  function scrollAndExtract(callback) {
+    clickReviewTab();
+
+    setTimeout(function() {
+      var sec = findReviewSection();
+      if (sec) {
+        sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        window.scrollTo({ top: document.body.scrollHeight * 0.65, behavior: 'smooth' });
+      }
+
+      var tries = 0;
+      function tryExtract() {
+        var reviews = extractReviewTexts();
+        if (reviews.length >= 2) { callback(reviews); return; }
+        if (tries >= 5)          { callback([]);       return; }
+        tries++;
+        window.scrollBy({ top: 500, behavior: 'smooth' });
+        setTimeout(tryExtract, 1500);
+      }
+      setTimeout(tryExtract, 1000);
+    }, 700);
+  }
+
+  // ── 키워드 분석 폴백 (API 없을 때) ──────────────────────────────────────────
+  var POS_KW = ['좋아', '좋은', '만족', '추천', '최고', '빠른', '빠름', '튼튼', '괜찮', '훌륭', '편리', '완벽', '가성비', '예쁜', '딱', '대박'];
+  var NEG_KW = ['별로', '실망', '불만', '불편', '느린', '느림', '깨진', '파손', '환불', '반품', '후회', '최악', '불량', '아쉬', '비싼', '작은'];
+
+  function topKeywords(reviews, kwList) {
+    var freq = {};
+    reviews.forEach(function(r) {
+      kwList.forEach(function(k) { if (r.includes(k)) freq[k] = (freq[k] || 0) + 1; });
+    });
+    return Object.entries(freq)
+      .sort(function(a, b) { return b[1] - a[1]; })
+      .slice(0, 3)
+      .map(function(e) { return e[0]; });
+  }
+
+  function fallbackAnalysis(reviews, rating, count) {
+    var msg = '';
+    if (rating) msg += '5점 만점에 ' + rating + '점';
+    if (count)  msg += (msg ? ', ' : '') + '리뷰 ' + count + '개';
+    if (msg) msg += '입니다. ';
+
+    if (reviews.length > 0) {
+      var pos = topKeywords(reviews, POS_KW);
+      var neg = topKeywords(reviews, NEG_KW);
+      msg += '상위 ' + reviews.length + '개 리뷰 분석: ';
+      if (pos.length) msg += '장점은 ' + pos.join(', ') + '. ';
+      if (neg.length) msg += '단점은 ' + neg.join(', ') + '. ';
+      if (!pos.length && !neg.length) msg += '두드러진 키워드를 찾지 못했습니다.';
+    }
+
+    speak(msg || '리뷰 정보를 불러오지 못했습니다.');
+  }
+
+  // ── Claude AI 분석 ────────────────────────────────────────────────────────────
+  function analyzeWithAI(reviews, rating, count) {
+    var ratingLine = '';
+    if (rating) ratingLine += '전체 평점: 5점 만점에 ' + rating + '점';
+    if (count)  ratingLine += (ratingLine ? ', ' : '') + '총 리뷰 ' + count + '개';
+
+    var prompt =
+      '당신은 시각장애인을 위한 쇼핑 보조 AI입니다.\n' +
+      (ratingLine ? '[상품 평점 정보]\n' + ratingLine + '\n\n' : '') +
+      '[리뷰 ' + reviews.length + '개]\n' +
+      reviews.map(function(r, i) { return (i+1) + '. ' + r; }).join('\n') + '\n\n' +
+      '위 리뷰를 바탕으로 아래 형식에 맞춰 음성으로 읽기 좋게 자연스러운 한국어로만 답하세요.\n' +
+      '다른 말은 절대 추가하지 마세요.\n\n' +
+      '장점: (2~3가지를 짧게)\n' +
+      '단점: (1~2가지를 짧게)\n' +
+      '총평: (한 문장)';
+
+    chrome.runtime.sendMessage(
+      { type: 'CDA_CLAUDE_REVIEW', reviews: reviews, apiKey: '__use_storage__', prompt: prompt },
+      function(response) {
+        if (chrome.runtime.lastError) {
+          console.warn('[reviewAnalyzer] 메시지 오류:', chrome.runtime.lastError.message);
+          fallbackAnalysis(reviews, rating, count);
+          return;
+        }
+        if (response && response.success) {
+          var prefix = '';
+          if (rating) prefix += '5점 만점에 ' + rating + '점';
+          if (count)  prefix += (prefix ? ', ' : '') + '리뷰 ' + count + '개입니다. ';
+          speak('AI가 요약한 리뷰 정보입니다. ' + prefix + response.text);
+        } else {
+          console.warn('[reviewAnalyzer] AI 응답 오류:', response && response.error);
+          fallbackAnalysis(reviews, rating, count);
+        }
+      }
+    );
+  }
+
+  // ── 메인 함수 ─────────────────────────────────────────────────────────────────
+  function analyzeAndSpeak() {
+    // 별점/리뷰 수 즉시 추출 후 먼저 읽기
+    var info = extractRatingInfo();
+    var rating = info.rating;
+    var count  = info.count;
+
+    var instant = '';
+    if (rating) instant += '5점 만점에 ' + rating + '점';
+    if (count)  instant += (instant ? ', ' : '') + '리뷰 ' + count + '개';
+
+    if (instant) {
+      speak(instant + '입니다. 리뷰 내용을 불러오는 중입니다. 잠시만 기다려주세요.');
+    } else {
+      speak('별점 정보를 찾지 못했습니다. 리뷰를 불러오는 중입니다. 잠시만 기다려주세요.');
+    }
+
+    // 리뷰 텍스트 추출 → AI 분석
+    scrollAndExtract(function(reviews) {
+      if (reviews.length === 0) {
+        if (instant) {
+          speak(instant + '입니다. 리뷰 텍스트는 불러오지 못했습니다. 상품평 탭을 직접 클릭한 후 다시 시도해주세요.');
+        } else {
+          speak('리뷰를 찾지 못했습니다. 상품 상세 페이지의 상품평 탭에서 실행해주세요.');
+        }
+        return;
+      }
+
+      chrome.storage.local.get(['cdaApiKey'], function(result) {
+        if (result.cdaApiKey) {
+          speak('상위 ' + reviews.length + '개 리뷰를 AI로 분석합니다. 잠시만 기다려주세요.');
+          analyzeWithAI(reviews, rating, count);
+        } else {
+          fallbackAnalysis(reviews, rating, count);
+        }
+      });
+    });
+  }
+
+  window.CDAReviewAnalyzer = {
+    extractRatingInfo:   extractRatingInfo,
+    extractReviewTexts:  extractReviewTexts,
+    analyzeAndSpeak:     analyzeAndSpeak,
+  };
+
+  console.log('[CDA][reviewAnalyzer] v4 — JSON-LD 우선 + DOM 워크 + 상위 5개 AI 분석');
+})();

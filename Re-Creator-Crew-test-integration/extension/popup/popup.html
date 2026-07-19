@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>Cognitive DOM Assist</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      width: 300px; padding: 20px;
+      font-family: 'Malgun Gothic', sans-serif;
+      font-size: 14px; color: #1a1a1a;
+    }
+    .header { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
+    .header h1 { font-size: 15px; font-weight: 700; color: #2563eb; }
+
+    .toggle-btn {
+      width: 100%; padding: 12px;
+      background: #2563eb; color: white;
+      border: none; border-radius: 8px;
+      font-size: 14px; font-weight: 600;
+      cursor: pointer; margin-bottom: 16px;
+    }
+    .toggle-btn:hover { background: #1d4ed8; }
+    .toggle-btn.active { background: #dc2626; }
+
+    .section-title {
+      font-size: 12px; font-weight: 600;
+      color: #6b7280; margin-bottom: 8px;
+      text-transform: uppercase; letter-spacing: 0.05em;
+    }
+    .mode-group { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+    .mode-group label {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 10px; border: 1px solid #e5e7eb;
+      border-radius: 6px; cursor: pointer;
+    }
+    .mode-group label:hover { border-color: #2563eb; }
+
+    .option-row {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 0; border-top: 1px solid #f3f4f6;
+      margin-bottom: 16px; font-size: 13px; color: #374151;
+    }
+    .badge {
+      font-size: 10px; background: #fef3c7;
+      color: #92400e; padding: 1px 6px; border-radius: 10px;
+    }
+
+    .replay-btn {
+      width: 100%; padding: 8px;
+      background: #f3f4f6; color: #374151;
+      border: 1px solid #d1d5db; border-radius: 6px;
+      font-size: 13px; cursor: pointer; margin-bottom: 12px;
+    }
+    .replay-btn:hover { background: #e5e7eb; }
+
+    .shortcut-box {
+      background: #f9fafb; border: 1px solid #e5e7eb;
+      border-radius: 8px; padding: 12px;
+    }
+    .shortcut-item {
+      display: flex; justify-content: space-between;
+      align-items: center; padding: 4px 0;
+      font-size: 12px; color: #374151;
+    }
+    .key {
+      background: #e5e7eb; border-radius: 4px;
+      padding: 2px 7px; font-family: monospace; font-size: 11px;
+    }
+    .api-section {
+      margin-top: 14px; padding: 10px;
+      background: #f0fdf4; border: 1px solid #bbf7d0;
+      border-radius: 8px;
+    }
+    .api-section input {
+      width: 100%; padding: 6px 8px; margin-top: 6px;
+      border: 1px solid #d1d5db; border-radius: 5px;
+      font-size: 12px; font-family: monospace;
+    }
+    .api-section button {
+      margin-top: 6px; padding: 5px 10px;
+      background: #16a34a; color: white;
+      border: none; border-radius: 5px;
+      font-size: 12px; cursor: pointer;
+    }
+    .api-status { font-size: 11px; color: #6b7280; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <span>🦯</span>
+    <h1>Cognitive DOM Assist</h1>
+  </div>
+
+  <button class="toggle-btn" id="toggleBtn">접근성 뷰 켜기</button>
+
+  <div class="section-title">탐색 우선순위</div>
+  <div class="mode-group">
+    <label>
+      <input type="radio" name="mode" value="product" checked>
+      <span>🛍️ 상품 우선 — 상품명·가격·구매버튼</span>
+    </label>
+    <label>
+      <input type="radio" name="mode" value="article">
+      <span>📰 본문 우선 — 제목·본문 내용</span>
+    </label>
+    <label>
+      <input type="radio" name="mode" value="link">
+      <span>🔗 링크 요약 — 주요 링크 목록</span>
+    </label>
+  </div>
+
+  <div class="option-row">
+    <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+      <input type="checkbox" id="includeVisual">
+      CSS 시각 정보 반영
+      <span class="badge">2단계</span>
+    </label>
+  </div>
+
+  <button class="replay-btn" id="replayBtn">🔊 브리핑 다시 듣기</button>
+
+  <div class="shortcut-box">
+    <div class="section-title" style="margin-bottom:6px;">⌨️ 단축키 안내</div>
+    <div class="shortcut-item"><span>🎙️ 음성 명령 시작</span><span class="key">Space</span></div>
+    <div class="shortcut-item">
+      <span>접근성 뷰 켜기/끄기</span>
+      <span><span class="key">Alt + Z</span> <a href="chrome://extensions/shortcuts" target="_blank" style="font-size:10px;color:#2563eb;">설정</a></span>
+    </div>
+    <div class="shortcut-item"><span>상품명으로 이동</span><span class="key">Alt + P</span></div>
+    <div class="shortcut-item"><span>가격으로 이동</span><span class="key">Alt + C</span></div>
+    <div class="shortcut-item"><span>구매버튼으로 이동</span><span class="key">Alt + B</span></div>
+    <div class="shortcut-item"><span>상품 상세로 이동</span><span class="key">Alt + D</span></div>
+    <div class="shortcut-item"><span>브리핑 다시 듣기</span><span class="key">Alt + R</span></div>
+  </div>
+
+  <div class="api-section">
+    <div class="section-title" style="margin-bottom:2px;">🤖 AI 리뷰 분석 (선택)</div>
+    <div style="font-size:11px;color:#374151;">Claude API 키를 입력하면 리뷰를 AI로 요약해줍니다</div>
+    <input type="password" id="apiKeyInput" placeholder="sk-ant-..." autocomplete="off">
+    <div style="display:flex;gap:6px;align-items:center;">
+      <button id="saveApiKey">저장</button>
+      <span class="api-status" id="apiStatus"></span>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

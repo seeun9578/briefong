@@ -1,0 +1,76 @@
+{
+  "manifest_version": 3,
+  "name": "브리퐁",
+  "version": "0.2.0",
+  "description": "시각장애인을 위한 웹 구조 재구성 및 인지 보조 시스템 — 리크크(Re:Creator Crew)",
+
+  "permissions": [
+    "activeTab",
+    "storage",
+    "tabs"
+  ],
+
+  "host_permissions": [
+    "https://api.anthropic.com/*",
+    "https://*.coupangcdn.com/*",
+    "https://*.coupang.com/*"
+  ],
+
+  "background": {
+    "service_worker": "background.js"
+  },
+
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+
+  "commands": {
+    "toggle-cda": {
+      "suggested_key": {
+        "default": "Alt+Z"
+      },
+      "description": "접근성 뷰 켜기/끄기"
+    }
+  },
+
+  "omnibox": {
+    "keyword": "cp"
+  },
+
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "브리퐁",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": [
+        "src/parser/domParser.js",
+        "src/parser/mutationWatcher.js",
+        "src/heuristic/scoreCalculator.js",
+        "src/heuristic/noiseFilter.js",
+        "src/dom-builder/segmentExtractor.js",
+        "src/dom-builder/virtualDom.js",
+        "src/dom-builder/tabindexManager.js",
+        "src/audio-interface/pageBriefing.js",
+        "src/audio-interface/shortcutHandler.js",
+        "src/audio-interface/performanceTracker.js",
+        "src/audio-interface/reviewAnalyzer.js",
+        "src/audio-interface/coupangAssist.js",
+        "src/audio-interface/searchAssist.js",
+        "src/audio-interface/productCompare.js",
+        "src/audio-interface/voiceCommands.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,285 @@
+/**
+ * src/audio-interface/coupangAssist.js
+ * 담당: 정연진
+ *
+ * 쿠팡 전용 보조 기능
+ * - AI 상품 이미지 설명
+ * - 장바구니 자동 담기
+ * - 배송 정보 음성 안내
+ */
+
+(function () {
+  'use strict';
+
+  // ── 쿠팡 DOM 선택자 ──────────────────────────────────────────────────
+
+  var IMAGE_SELECTORS = [
+    '.prod-image__detail img',
+    '.thumb-area .prod-img img',
+    '.prod-img img',
+    '[class*="product-image"] img',
+    '.main-image img',
+    'img[class*="prod-img"]',
+  ];
+
+  var CART_SELECTORS = [
+    'button[class*="add-cart"]',
+    'button[class*="addCart"]',
+    'button[class*="cart-btn"]',
+    'button[class*="cartBtn"]',
+    'button[data-action*="cart"]',
+    '[aria-label*="장바구니"]',
+    '.prod-btn-wrap button',
+  ];
+
+  var BUY_SELECTORS = [
+    'button[class*="buy-now"]',
+    'button[class*="buyNow"]',
+    'button[class*="buy-btn"]',
+    'button[class*="purchase"]',
+    'button[class*="order"]',
+    'button[data-action*="buy"]',
+    '[aria-label*="바로구매"]',
+    '[aria-label*="구매하기"]',
+    '.prod-btn-wrap button',
+  ];
+
+  var DELIVERY_SELECTORS = [
+    '.prod-delivery-info',
+    '[class*="delivery-info"]',
+    '[class*="delivery-date"]',
+    '.shipping-fee',
+    '[class*="shipping"]',
+    '.prod-shipping',
+  ];
+
+  var ROCKET_SELECTORS = [
+    '[class*="rocket"]',
+    '.badge-rocket',
+    '[alt*="로켓"]',
+    '[title*="로켓"]',
+  ];
+
+  // ── 공통 유틸 ────────────────────────────────────────────────────────
+
+  function speak(text) {
+    var utt = new SpeechSynthesisUtterance(text);
+    utt.lang = 'ko-KR';
+    utt.rate = 1.0;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(utt);
+    var el = document.getElementById('cda-briefing');
+    if (el) el.textContent = text;
+    var st = document.getElementById('cda-status-message');
+    if (st) st.textContent = text;
+  }
+
+  function findFirst(selectors) {
+    for (var i = 0; i < selectors.length; i++) {
+      try {
+        var el = document.querySelector(selectors[i]);
+        if (el) return el;
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function findAll(selectors) {
+    for (var i = 0; i < selectors.length; i++) {
+      try {
+        var els = document.querySelectorAll(selectors[i]);
+        if (els.length > 0) return Array.from(els);
+      } catch (e) {}
+    }
+    return [];
+  }
+
+  function getActionLabel(el) {
+    return [
+      el.innerText,
+      el.textContent,
+      el.value,
+      el.getAttribute && el.getAttribute('aria-label'),
+      el.getAttribute && el.getAttribute('title'),
+    ].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function isVisible(el) {
+    if (!el || el.closest('#cda-root')) return false;
+    var style = window.getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0;
+  }
+
+  function isDisabled(el) {
+    return !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('disabled'));
+  }
+
+  function findActionButton(type) {
+    var selectors = type === 'cart' ? CART_SELECTORS : BUY_SELECTORS;
+    var candidates = [];
+
+    selectors.forEach(function (selector) {
+      try { candidates = candidates.concat(Array.from(document.querySelectorAll(selector))); } catch (e) {}
+    });
+    try {
+      candidates = candidates.concat(Array.from(document.querySelectorAll(
+        'button, a[role="button"], a[class*="btn"], input[type="button"], input[type="submit"], [role="button"]'
+      )));
+    } catch (e) {}
+
+    var unique = Array.from(new Set(candidates)).filter(isVisible);
+    var best = null;
+    var bestScore = 0;
+
+    unique.forEach(function (el) {
+      var label = getActionLabel(el).replace(/\s+/g, '');
+      var score = 0;
+      if (type === 'cart') {
+        if (/장바구니/.test(label)) score += 100;
+        if (/카트/.test(label)) score += 80;
+        if (/담기/.test(label)) score += 20;
+        if (/바로구매|구매하기|결제/.test(label)) score -= 100;
+      } else {
+        if (/바로구매/.test(label)) score += 100;
+        if (/구매하기|주문하기|지금구매/.test(label)) score += 80;
+        if (/결제하기|결제/.test(label)) score += 70;
+        if (/장바구니|카트/.test(label)) score -= 100;
+      }
+      if (score > bestScore) { best = el; bestScore = score; }
+    });
+
+    return best;
+  }
+
+  function activatePurchaseButton(button, progressMessage) {
+    if (!button) return false;
+    if (isDisabled(button)) {
+      speak('구매 옵션을 먼저 선택해주세요. 현재 버튼이 비활성화되어 있습니다.');
+      return false;
+    }
+    button.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    try { button.focus({ preventScroll: true }); } catch (e) { button.focus(); }
+    speak(progressMessage);
+    setTimeout(function () { button.click(); }, 250);
+    return true;
+  }
+
+  // ── 1. AI 이미지 설명 ────────────────────────────────────────────────
+
+  function describeProductImage() {
+    var imgEl = null;
+    for (var i = 0; i < IMAGE_SELECTORS.length; i++) {
+      try {
+        var found = document.querySelector(IMAGE_SELECTORS[i]);
+        if (found && found.src && !found.src.includes('data:')) {
+          imgEl = found;
+          break;
+        }
+      } catch (e) {}
+    }
+
+    if (!imgEl) {
+      speak('상품 이미지를 찾지 못했습니다.');
+      return;
+    }
+
+    speak('상품 이미지를 분석 중입니다. 잠시만 기다려주세요.');
+
+    chrome.runtime.sendMessage(
+      { type: 'CDA_IMAGE_DESCRIBE', imageUrl: imgEl.src },
+      function (response) {
+        if (response && response.success) {
+          speak(response.description);
+        } else {
+          speak('이미지 분석에 실패했습니다.');
+          console.warn('[coupangAssist] 이미지 분석 오류:', response && response.error);
+        }
+      }
+    );
+  }
+
+  // ── 2. 배송 정보 안내 ────────────────────────────────────────────────
+
+  function readDeliveryInfo() {
+    var parts = [];
+
+    // 로켓배송 여부
+    var rocketEl = findFirst(ROCKET_SELECTORS);
+    if (rocketEl) {
+      parts.push('로켓배송 상품입니다');
+    }
+
+    // 배송 정보 영역 전체 텍스트 추출
+    var deliveryEl = findFirst(DELIVERY_SELECTORS);
+    if (deliveryEl) {
+      var text = (deliveryEl.innerText || '').trim();
+
+      // 줄바꿈 기준으로 의미 있는 줄만 추출
+      var lines = text.split('\n')
+        .map(function (l) { return l.trim(); })
+        .filter(function (l) { return l.length > 1 && l.length < 60; });
+
+      lines.forEach(function (line) {
+        if (!parts.some(function (p) { return p.includes(line); })) {
+          parts.push(line);
+        }
+      });
+    }
+
+    // 배송비 별도 확인
+    var freeShipping = document.querySelector('[class*="free-shipping"], [class*="freeShipping"]');
+    if (freeShipping) {
+      parts.unshift('무료배송 상품입니다');
+    }
+
+    if (parts.length === 0) {
+      speak('배송 정보를 찾지 못했습니다. 상품 페이지를 확인해주세요.');
+    } else {
+      speak(parts.slice(0, 4).join('. '));
+    }
+  }
+
+  // ── 3. 장바구니 자동 담기 ────────────────────────────────────────────
+
+  function addToCart() {
+    var cartBtn = findActionButton('cart');
+
+    if (!cartBtn) {
+      speak('장바구니 버튼을 찾지 못했습니다. 직접 확인해주세요.');
+      return;
+    }
+
+    if (!activatePurchaseButton(cartBtn, '장바구니에 담는 중입니다.')) return;
+
+    setTimeout(function () {
+      // 담기 완료 팝업/알림 확인
+      var confirmMsg = document.querySelector('[class*="cart-result"], [class*="cartResult"], [class*="confirm"]');
+      if (confirmMsg) {
+        var msg = (confirmMsg.innerText || '').trim().slice(0, 60);
+        speak(msg || '장바구니에 담았습니다.');
+      } else {
+        speak('장바구니에 담았습니다. 계속 쇼핑하시겠습니까?');
+      }
+    }, 1200);
+  }
+
+  function buyNow() {
+    var buyBtn = findActionButton('buy');
+    if (!buyBtn) {
+      speak('바로 구매 또는 결제 버튼을 찾지 못했습니다. 직접 확인해주세요.');
+      return;
+    }
+    activatePurchaseButton(buyBtn, '바로 구매를 진행합니다. 결제 화면을 확인해주세요.');
+  }
+
+  // ── 공개 API ─────────────────────────────────────────────────────────
+
+  window.CDACoupangAssist = {
+    describeImage: describeProductImage,
+    readDelivery: readDeliveryInfo,
+    addToCart: addToCart,
+    buyNow: buyNow,
+  };
+
+  console.log('[CDA][coupangAssist] 모듈 로드 완료');
+})();
