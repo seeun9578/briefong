@@ -111,6 +111,7 @@
 
     // ── 도움말 ─────────────────────────────────────────────────────────
     { keys: ['도움말', '도움', '명령어', '뭐뭐 돼', '어떻게 써', '사용법'], action: 'HELP' },
+    { keys: ['로그인', '로그인해줘', '로그인해 주세요'], action: 'BEGIN_LOGIN' },
   ];
 
   // ── 뱃지 ─────────────────────────────────────────────────────────────────
@@ -445,6 +446,10 @@
         var on = root.classList.toggle('cda-high-contrast');
         speak(on ? '고대비 모드를 켰습니다.' : '고대비 모드를 껐습니다.');
         try { chrome.storage.local.set({ cdaHighContrast: on }); } catch(e) {}
+        break;
+
+      case 'BEGIN_LOGIN':
+        beginLoginFlow();
         break;
 
       // ── 상품 페이지 포커스 (오버레이 우선 → 직접 DOM 추출 폴백) ──
