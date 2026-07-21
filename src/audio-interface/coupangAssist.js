@@ -279,6 +279,60 @@
     readDelivery: readDeliveryInfo,
     addToCart: addToCart,
     buyNow: buyNow,
+    // 로그인 자동화: 아이디/비밀번호를 받아 가능한 경우 폼에 입력하고 제출합니다.
+    performLogin: function(id, pw) {
+      try {
+        var idSelectors = [
+          'input[type="email"]', 'input[type="text"]',
+          'input[id*="id"]', 'input[name*="id"]', 'input[id*="email"]', 'input[name*="email"]',
+          'input[id*="login"]', 'input[name*="login"]'
+        ];
+        var pwSelectors = ['input[type="password"]', 'input[id*="pw"]', 'input[name*="pw"]', 'input[id*="password"]', 'input[name*="password"]'];
+
+        var idEl = null, pwEl = null;
+        idSelectors.some(function(s){ try { var e = document.querySelector(s); if (e) { idEl = e; return true; } } catch(e){} });
+        pwSelectors.some(function(s){ try { var e = document.querySelector(s); if (e) { pwEl = e; return true; } } catch(e){} });
+
+        if (!idEl || !pwEl) {
+          // 로그인 폼을 찾지 못하면 로그인 페이지로 이동
+          try {
+            var loginUrl = 'https://login.coupang.com/login.pang?redirectURL=' + encodeURIComponent(window.location.href);
+            window.location.href = loginUrl;
+            speak('로그인 페이지로 이동합니다. 도착하면 로그인 정보를 입력해주세요.');
+          } catch(e) { speak('로그인 폼을 찾지 못했습니다. 로그인 페이지로 이동해 주세요.'); }
+          return; 
+        }
+
+        idEl.focus(); idEl.value = id || ''; idEl.dispatchEvent(new Event('input', { bubbles: true }));
+        pwEl.focus(); pwEl.value = pw || ''; pwEl.dispatchEvent(new Event('input', { bubbles: true }));
+
+        // 제출 버튼 찾기
+        var submit = null;
+        try {
+          var candidates = Array.from(document.querySelectorAll('button, input[type="submit"]'));
+          for (var i=0;i<candidates.length;i++){
+            var b = candidates[i];
+            var txt = (b.innerText || b.value || '').replace(/\s+/g,'').toLowerCase();
+            if (/로그인|login|sign.?in/.test(txt)) { submit = b; break; }
+          }
+        } catch(e){}
+
+        if (submit) {
+          submit.click();
+          speak('로그인 정보를 입력하고 로그인 버튼을 클릭했습니다. 로그인 완료를 확인해주세요.');
+        } else {
+          // 폼 제출 시도
+          try {
+            var form = idEl.closest('form') || pwEl.closest('form');
+            if (form) { form.submit(); speak('로그인 폼을 제출했습니다. 로그인 완료를 확인해주세요.'); return; }
+          } catch(e){}
+          speak('로그인 버튼을 찾지 못했습니다. 페이지에서 수동으로 로그인해주세요.');
+        }
+      } catch (err) {
+        console.warn('[CDA][coupangAssist] performLogin error', err);
+        speak('로그인 처리 중 오류가 발생했습니다. 수동으로 시도해주세요.');
+      }
+    }
   };
 
   console.log('[CDA][coupangAssist] 모듈 로드 완료');

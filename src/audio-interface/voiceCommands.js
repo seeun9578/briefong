@@ -182,7 +182,10 @@
       window._loginFlow.step = 'confirm';
       speak('로그인 시도합니다. 잠시만요.');
       try {
-        if (window.CDALoginHandler && typeof window.CDALoginHandler.performLogin === 'function') {
+        if (window.CDACoupangAssist && typeof window.CDACoupangAssist.performLogin === 'function') {
+          window.CDACoupangAssist.performLogin(window._loginFlow.id, window._loginFlow.pw);
+          speak('로그인 요청을 보냈습니다. 성공 여부를 확인해주세요.');
+        } else if (window.CDALoginHandler && typeof window.CDALoginHandler.performLogin === 'function') {
           window.CDALoginHandler.performLogin(window._loginFlow.id, window._loginFlow.pw);
           speak('로그인 요청을 보냈습니다. 성공 여부를 확인해주세요.');
         } else {
@@ -366,13 +369,51 @@
 
   function jumpToRole(role) {
     var root = document.getElementById('cda-root');
-    if (!root) { speak('접근성 뷰가 닫혀 있습니다. 켜줘 라고 말씀해주세요.'); return; }
-    var sec = root.querySelector('.cda-section[data-role="' + role + '"]');
-    if (!sec) { speak((ROLE_LABEL[role] || role) + ' 섹션을 찾지 못했습니다.'); return; }
-    root.scrollTo({ top: sec.offsetTop, behavior: 'smooth' });
-    var textEl = sec.querySelector('.cda-content-text');
-    var text = textEl ? textEl.textContent.trim().slice(0, 120) : '';
-    speak((ROLE_LABEL[role] || '') + (text ? ': ' + text : ' 섹션입니다.'));
+    var sec = root ? root.querySelector('.cda-section[data-role="' + role + '"]') : null;
+    if (sec) {
+      root.scrollTo({ top: sec.offsetTop, behavior: 'smooth' });
+      var textEl = sec.querySelector('.cda-content-text');
+      var text = textEl ? textEl.textContent.trim().slice(0, 120) : '';
+      speak((ROLE_LABEL[role] || '') + (text ? ': ' + text : ' 섹션입니다.'));
+      return;
+    }
+
+    // 오버레이 없거나 섹션 없음 -> 페이지 폴백
+    var pageText = findRoleInPage(role);
+    if (pageText) {
+      speak((ROLE_LABEL[role] || '') + ': ' + pageText);
+      return;
+    }
+
+    if (!root) { speak('접근성 뷰가 닫혀 있습니다. 켜줘 라고 말씀해주세요.'); }
+    else { speak((ROLE_LABEL[role] || role) + ' 섹션을 찾지 못했습니다.'); }
+  }
+
+  // 폴백: 오버레이가 없거나 섹션이 발견되지 않을 때 페이지에서 직접 역할을 찾아 읽음
+  function findRoleInPage(role) {
+    try {
+      if (role === 'productTitle') {
+        var t = document.querySelector('[class*="prod-buy-info__title"], [class*="prod-name"], h1, h2');
+        if (t) return (t.innerText || t.textContent || '').trim();
+      }
+      if (role === 'price') {
+        var p = document.querySelector('[class*="total-price"], [class*="prod-price"], [class*="product-price"], [class*="price"]');
+        if (p) return (p.innerText || p.textContent || '').trim();
+      }
+      if (role === 'delivery') {
+        var d = document.querySelector('[class*="delivery"] , [class*="shipping"], .prod-delivery-info');
+        if (d) return (d.innerText || d.textContent || '').trim();
+      }
+      if (role === 'review') {
+        var r = document.querySelector('[class*="review"], [class*="rating"], .review');
+        if (r) return (r.innerText || r.textContent || '').trim();
+      }
+      if (role === 'detail') {
+        var det = document.querySelector('[class*="product-info"], [class*="product-detail"], #productDetail, .prod-description');
+        if (det) return (det.innerText || det.textContent || '').trim().slice(0, 200);
+      }
+    } catch (e) { return null; }
+    return null;
   }
 
   function getFontLevel(root) {
