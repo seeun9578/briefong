@@ -141,10 +141,7 @@
     if (!text || !text.trim()) return;
     _lastSpokenText = text.trim();
     speechSynthesis.cancel();
-    // 30자 이상 안내에는 다시 듣기 힌트 추가
-    var toRead = _lastSpokenText.length > 30
-      ? _lastSpokenText + ' 다시 들으시려면 Alt R을 누르세요.'
-      : _lastSpokenText;
+    var toRead = _lastSpokenText;
     var utt = new SpeechSynthesisUtterance(toRead);
     utt.lang = 'ko-KR'; utt.rate = 1.05;
     speechSynthesis.speak(utt);
@@ -158,9 +155,62 @@
       .trim();
   }
 
+  // ── 로그인 온보딩 흐름 ─────────────────────────────────────────────────
+  window._loginFlow = window._loginFlow || { active: false, step: 0, id: '', pw: '' };
+
+  function normalizeLoginText(t) {
+    return (t || '').replace(/\s+/g, '').trim();
+  }
+
+  function beginLoginFlow() {
+    window._loginFlow = { active: true, step: 'askId', id: '', pw: '' };
+    speak('로그인이 필요합니다. 아이디를 말씀해주세요.');
+  }
+
+  function handleLoginFlow(text) {
+    var t = (text || '').trim();
+    if (!window._loginFlow || !window._loginFlow.active) return;
+    if (window._loginFlow.step === 'askId') {
+      window._loginFlow.id = normalizeLoginText(t);
+      window._loginFlow.step = 'askPw';
+      speak('아이디 확인되었습니다. 비밀번호를 말씀해주세요.');
+      return;
+    }
+    if (window._loginFlow.step === 'askPw') {
+      window._loginFlow.pw = t; // 비밀번호는 공백 유지
+      window._loginFlow.step = 'confirm';
+      speak('로그인 시도합니다. 잠시만요.');
+      try {
+        if (window.CDALoginHandler && typeof window.CDALoginHandler.performLogin === 'function') {
+          window.CDALoginHandler.performLogin(window._loginFlow.id, window._loginFlow.pw);
+          speak('로그인 요청을 보냈습니다. 성공 여부를 확인해주세요.');
+        } else {
+          autoFillLogin(window._loginFlow.id, window._loginFlow.pw);
+          speak('아이디와 비밀번호를 입력했습니다. 로그인 버튼을 눌러주세요.');
+        }
+      } catch (e) { speak('로그인 처리 중 오류가 발생했습니다. 수동으로 시도해주세요.'); }
+      window._loginFlow.active = false;
+      return;
+    }
+  }
+
+  function autoFillLogin(id, pw) {
+    try {
+      var idEl = document.querySelector('input[type="text"], input[type="email"], input[id*="id"], input[name*="id"]');
+      var pwEl = document.querySelector('input[type="password"], input[id*="pw"], input[name*="pw"]');
+      if (idEl) { idEl.focus(); idEl.value = id; idEl.dispatchEvent(new Event('input', { bubbles: true })); }
+      if (pwEl) { pwEl.focus(); pwEl.value = pw; pwEl.dispatchEvent(new Event('input', { bubbles: true })); }
+    } catch (e) {}
+  }
+
   // ── 명령 처리 ─────────────────────────────────────────────────────────────
   function processCommand(rawText) {
     var text = rawText.trim();
+    // 로그인 온보딩 흐름 우선 처리
+    if (window._loginFlow && window._loginFlow.active) {
+      handleLoginFlow(text);
+      return;
+    }
     // 음성 인식 결과가 "켜 줘"처럼 띄어쓰기를 포함해도 토글 명령으로 처리한다.
     var compactText = text.replace(/\s+/g, '').replace(/[.!?。]/g, '');
     showBadge((_searchMode ? '🔍 ' : '🎙️ ') + '"' + text + '"');
@@ -268,7 +318,7 @@
         'AI가 의도를 파악해서 실행합니다. ' +
         '예를 들어 "이 상품 얼마야", "배송 언제쯤 돼", "리뷰 어때", "좀 더 싼 거 보여줘", "담아줘" 처럼 말하면 됩니다. ' +
         '검색은 Shift와 스페이스를 같이 누르고 상품명을 말하세요. ' +
-        '다시 들으시려면 Alt R을 누르세요.'
+        ''
       );
       return;
     }
