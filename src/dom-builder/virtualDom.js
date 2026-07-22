@@ -286,12 +286,22 @@
     }
 
     if (role === 'delivery') {
+      var nText = cleanText(originalNode, 300);
       var parts = [];
       if (feat._rocketDelivery) parts.push('🚀 로켓배송');
       if (feat._freeDelivery)   parts.push('무료 배송');
-      if (feat._deliveryDate)   parts.push(feat._deliveryDate + ' 도착 예정');
+      // 도착 예정일 — features에 있으면 사용, 없으면 노드 텍스트에서 추출
+      if (feat._deliveryDate) {
+        parts.push('📅 ' + feat._deliveryDate + ' 도착 예정');
+      } else {
+        var dateM = nText.match(/((?:오늘|내일|모레)[^\n]*도착[^\n]*)/);
+        if (dateM) parts.push('📅 ' + dateM[1].trim());
+      }
+      // 주문 마감 시간
+      var cutoffM = nText.match(/([0-9]+\s*시간\s*[0-9]*\s*분?\s*내\s*주문\s*시)/);
+      if (cutoffM) parts.push('⏰ ' + cutoffM[1].trim());
       if (parts.length) return parts.join('\n');
-      return cleanText(originalNode, 100);
+      return nText.slice(0, 150);
     }
 
     if (role === 'review') {
@@ -795,57 +805,131 @@
     return cats.slice(0, 6);
   }
 
+  // ─── 만족도 통계 추출 (좋아요 수 / 만족 수 — 별도로 추출해 합산 방지) ──────
+  function extractSatisfactionStats() {
+    var result = { likes: 0, satisfied: 0, satisfiedLabel: '' };
+    var root = document.querySelector(
+      '.sdp-review__average, [class*="review-summary"], [class*="review-average"]'
+    );
+    if (!root) return result;
+    var txt = (root.innerText || root.textContent || '').replace(/\s+/g, ' ');
+    // "267명이 좋아요를 남겼어요" — 좋아요 수
+    var likeM = txt.match(/(\d[\d,]*)\s*명[이]?\s*좋아요/);
+    if (likeM) result.likes = parseInt(likeM[1].replace(/,/g, ''));
+    // "200명 이상이 만족" — 만족 수 (좋아요와 완전히 별도 추출)
+    var satM = txt.match(/(\d[\d,]*)\s*(명\s*이상)[이]?\s*만족/);
+    if (satM) {
+      result.satisfied = parseInt(satM[1].replace(/,/g, ''));
+      result.satisfiedLabel = satM[1].replace(/,/g, '') + '명 이상';
+    } else {
+      var satM2 = txt.match(/(\d[\d,]*)\s*명[이]?\s*만족/);
+      if (satM2) result.satisfied = parseInt(satM2[1].replace(/,/g, ''));
+    }
+    return result;
+  }
+
   // ─── 리뷰 섹션 시각 카드 빌드 ───────────────────────────────────────────────
   function buildRichReviewContent(inner, features, accent) {
     var feat = features || {};
     var rating = parseFloat(feat._rating) || 0;
 
-    // 별 시각화
+    // 1. 별 시각화
     if (rating > 0) {
       var starEl = document.createElement('div');
       starEl.setAttribute('aria-hidden', 'true');
-      starEl.style.cssText = 'font-size:44px;letter-spacing:3px;margin-bottom:6px;color:#fbbf24;';
+      starEl.style.cssText = 'font-size:48px;letter-spacing:4px;margin-bottom:4px;color:#fbbf24;';
       var full = Math.floor(rating);
       var half = (rating - full) >= 0.3;
       starEl.textContent = '★'.repeat(full) + (half ? '⯨' : '') + '☆'.repeat(5 - full - (half ? 1 : 0));
       inner.appendChild(starEl);
     }
 
-    // 점수 + 리뷰 수 텍스트
-    var scoreEl = document.createElement('div');
-    scoreEl.className = 'cda-content-text';
-    scoreEl.setAttribute('aria-hidden', 'true');
-    scoreEl.style.cssText = 'white-space:pre-line;';
-    var lines = [];
-    if (feat._rating)      lines.push('5점 만점에 ' + feat._rating + '점');
-    if (feat._reviewCount) lines.push(Number(feat._reviewCount).toLocaleString() + '명 리뷰 작성');
-    scoreEl.textContent = lines.join('\n') || '리뷰 정보 없음';
-    inner.appendChild(scoreEl);
+    // 2. "5점 만점에 X점" — 대형 표시
+    if (feat._rating) {
+      var scoreLabel = document.createElement('div');
+      scoreLabel.setAttribute('aria-hidden', 'true');
+      scoreLabel.style.cssText = 'font-size:clamp(28px,5vw,52px);font-weight:900;color:#fbbf24;margin-bottom:6px;';
+      scoreLabel.textContent = '5점 만점에 ' + feat._rating + '점';
+      inner.appendChild(scoreLabel);
+    }
 
-    // 카테고리 만족도 바 (쿠팡 DOM 실시간 추출)
+    // 3. 리뷰 수 (별도 줄 — 숫자 합산 방지)
+    if (feat._reviewCount) {
+      var rc = feat._reviewCount;
+      var rcNum = typeof rc === 'number' ? rc : parseInt(String(rc).replace(/[^0-9]/g, ''));
+      if (!isNaN(rcNum) && rcNum > 0) {
+        var countEl = document.createElement('div');
+        countEl.setAttribute('aria-hidden', 'true');
+        countEl.style.cssText = 'font-size:18px;color:#94a3b8;margin-bottom:20px;';
+        countEl.textContent = rcNum.toLocaleString() + '명이 리뷰를 남겼습니다';
+        inner.appendChild(countEl);
+      }
+    }
+
+    // 4. 좋아요 / 만족 수 — 각각 별도 카드로 분리 (숫자 절대 합산 금지)
+    var sat = extractSatisfactionStats();
+    if (sat.likes || sat.satisfied) {
+      var statRow = document.createElement('div');
+      statRow.setAttribute('aria-hidden', 'true');
+      statRow.style.cssText = 'display:flex;gap:12px;margin-bottom:20px;flex-wrap:wrap;justify-content:center;';
+
+      if (sat.likes) {
+        var likeCard = document.createElement('div');
+        likeCard.style.cssText =
+          'background:rgba(52,211,153,0.12);border:1.5px solid rgba(52,211,153,0.5);' +
+          'border-radius:14px;padding:14px 20px;text-align:center;min-width:110px;';
+        var likeNum = document.createElement('div');
+        likeNum.style.cssText = 'font-size:30px;font-weight:900;color:#34d399;';
+        likeNum.textContent = sat.likes.toLocaleString();
+        var likeLabel = document.createElement('div');
+        likeLabel.style.cssText = 'font-size:13px;color:#94a3b8;margin-top:3px;';
+        likeLabel.textContent = '명 좋아요';
+        likeCard.appendChild(likeNum); likeCard.appendChild(likeLabel);
+        statRow.appendChild(likeCard);
+      }
+
+      if (sat.satisfied) {
+        var satCard = document.createElement('div');
+        satCard.style.cssText =
+          'background:rgba(251,191,36,0.12);border:1.5px solid rgba(251,191,36,0.5);' +
+          'border-radius:14px;padding:14px 20px;text-align:center;min-width:110px;';
+        var satNum = document.createElement('div');
+        satNum.style.cssText = 'font-size:30px;font-weight:900;color:#fbbf24;';
+        satNum.textContent = sat.satisfiedLabel || sat.satisfied.toLocaleString() + '명';
+        var satLabel = document.createElement('div');
+        satLabel.style.cssText = 'font-size:13px;color:#94a3b8;margin-top:3px;';
+        satLabel.textContent = sat.satisfiedLabel ? '이상 만족' : '명 만족';
+        satCard.appendChild(satNum); satCard.appendChild(satLabel);
+        statRow.appendChild(satCard);
+      }
+
+      inner.appendChild(statRow);
+    }
+
+    // 5. 카테고리 만족도 바
     var cats = extractReviewCategories();
     if (cats.length > 0) {
       var catWrap = document.createElement('div');
       catWrap.setAttribute('aria-hidden', 'true');
-      catWrap.style.cssText = 'width:100%;max-width:460px;display:flex;flex-direction:column;gap:10px;margin-bottom:24px;';
+      catWrap.style.cssText = 'width:100%;max-width:480px;display:flex;flex-direction:column;gap:12px;margin-bottom:24px;';
       cats.forEach(function (cat) {
         var row = document.createElement('div');
-        row.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+        row.style.cssText = 'display:flex;flex-direction:column;gap:5px;';
 
         var hdr = document.createElement('div');
-        hdr.style.cssText = 'display:flex;justify-content:space-between;font-size:16px;font-weight:600;';
+        hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;font-size:17px;font-weight:600;';
         var lbl = document.createElement('span');
-        lbl.style.color = 'rgba(241,245,249,0.8)';
+        lbl.style.color = 'rgba(241,245,249,0.85)';
         lbl.textContent = cat.label;
         var pctSpan = document.createElement('span');
-        pctSpan.style.cssText = 'color:' + accent + ';font-weight:800;font-size:18px;';
+        pctSpan.style.cssText = 'color:' + accent + ';font-weight:800;font-size:20px;';
         pctSpan.textContent = cat.pct + '%';
         hdr.appendChild(lbl); hdr.appendChild(pctSpan);
 
         var barBg = document.createElement('div');
-        barBg.style.cssText = 'height:8px;background:rgba(255,255,255,0.1);border-radius:4px;overflow:hidden;';
+        barBg.style.cssText = 'height:10px;background:rgba(255,255,255,0.1);border-radius:5px;overflow:hidden;';
         var barFill = document.createElement('div');
-        barFill.style.cssText = 'height:100%;width:' + cat.pct + '%;background:' + accent + ';border-radius:4px;';
+        barFill.style.cssText = 'height:100%;width:' + cat.pct + '%;background:' + accent + ';border-radius:5px;';
         barBg.appendChild(barFill);
 
         row.appendChild(hdr); row.appendChild(barBg);
@@ -855,14 +939,14 @@
     }
   }
 
-  // ─── 상품 이미지 찾기 ─────────────────────────────────────────────────────
+  // ─── 상품 이미지 찾기 (고화질 우선, lazy-load 대응) ──────────────────────
   function findProductImage() {
     var selectors = [
       '.prod-image__detail img',
-      '.thumb-area img',
-      '.prod-img img',
-      '[class*="product-image"] img',
-      'img[class*="prod-img"]',
+      '#product-images img',
+      '[class*="prod-image__detail"] img',
+      '[class*="prod-image-viewer"] img',
+      '.prod-img > img',
       '.main-image img',
       '[class*="main-img"] img',
       '.detail-main-image img',
@@ -870,11 +954,12 @@
     for (var i = 0; i < selectors.length; i++) {
       try {
         var el = document.querySelector(selectors[i]);
-        if (el && el.src && !el.src.startsWith('data:') &&
-            !el.src.includes('icon') && !el.src.includes('logo') &&
-            (el.naturalWidth > 50 || el.width > 50)) {
-          return el;
-        }
+        if (!el) continue;
+        // lazy-load 대응 — data-src 우선
+        var src = el.getAttribute('data-src') || el.getAttribute('data-lazy-src') || el.src || '';
+        if (!src || src.startsWith('data:') || /icon|logo/.test(src)) continue;
+        if (src !== el.src) el.src = src; // 실제 URL로 강제 세팅
+        return el;
       } catch(e) {}
     }
     return null;
@@ -955,6 +1040,7 @@
         section._cdaDetailRawText = rawText; // observer에서 AI 요약 시 활용
       } else {
         textEl.textContent = rawText;
+        if (role === 'delivery') textEl.style.whiteSpace = 'pre-line';
       }
       inner.appendChild(textEl);
     }
@@ -1009,7 +1095,7 @@
         const imgWrap = document.createElement('div');
         imgWrap.style.cssText =
           'position:relative;overflow:hidden;border-radius:16px;' +
-          'max-width:380px;width:100%;margin-bottom:20px;cursor:zoom-in;';
+          'max-width:min(600px,85vw);width:100%;margin-bottom:20px;cursor:zoom-in;';
         const imgEl = document.createElement('img');
         imgEl.src = prodImg.src;
         imgEl.alt = prodImg.alt || '상품 이미지';
