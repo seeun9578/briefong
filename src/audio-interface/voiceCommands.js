@@ -231,9 +231,21 @@
       navigateRelative(1); return;
     }
     if (text.includes('목록으로') || text.includes('검색 결과로') || text.includes('목록 돌아가') || compactText.includes('목록으로') || compactText.includes('검색결과로') || compactText.includes('목록돌아가')) {
+      // 즉시 뒤로가기 시도: 히스토리가 있으면 바로 이동
+      if (window.history && window.history.length > 1) {
+        try { sessionStorage.removeItem('cdaPendingResume'); } catch(e){}
+        window.history.back();
+        return;
+      }
+      // 히스토리가 없을 경우 저장된 검색 결과가 있는지 확인하고 뒤로가기
       chrome.storage.local.get(['cdaSearchResults'], function(r) {
-        if (r.cdaSearchResults && window.history.length > 1) { window.history.back(); }
-        else speak('검색 결과 페이지로 이동하려면 브라우저 뒤로가기를 사용하세요.');
+        try {
+          if (r && r.cdaSearchResults && r.cdaSearchResults.length && window.history && window.history.length > 1) {
+            window.history.back();
+            return;
+          }
+        } catch(e){}
+        speak('검색 결과 페이지로 이동하려면 브라우저 뒤로가기를 사용하세요.');
       });
       return;
     }

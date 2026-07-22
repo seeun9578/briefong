@@ -356,24 +356,35 @@
   // 로그인 상태 확인 및 장바구니 읽기 기능 추가
   window.CDACoupangAssist.checkLoginStatus = function() {
     try {
-      // 로그인 여부 추정: 로그아웃/마이페이지/내 정보 등 존재 시 로그인됨
-      var loggedInSelectors = [
-        'a[href*="logout"]',
-        'a.logout',
-        '[class*="mypage"]',
-        '[class*="myaccount"]',
-        '[class*="header-user"]',
-        '[aria-label*="마이쿠팡"]'
+      // 로그인 여부 추정: 마이페이지/로그아웃 링크, 헤더에 사용자명 등으로 확인
+      var positive = [
+        'a[href*="/logout"]', 'a.logout', 'a[href*="/mypage"]', '[class*="mypage"]', '[class*="myaccount"]',
+        '[class*="header-user"]', '[aria-label*="마이"], [aria-label*="내정보"]', '.header-user', '.mycoupang'
       ];
-      for (var i=0;i<loggedInSelectors.length;i++) {
-        try { if (document.querySelector(loggedInSelectors[i])) { speak('로그인되어 있습니다.'); return true; } } catch(e){}
+      for (var i=0;i<positive.length;i++) {
+        try { if (document.querySelector(positive[i])) { speak('로그인되어 있습니다.'); return true; } } catch(e){}
       }
-      // 로그인 버튼/링크 존재하면 미로그인
-      var loginBtn = Array.from(document.querySelectorAll('a,button')).some(function(el){
-        try { var t = (el.innerText||el.value||'').replace(/\s+/g,''); return /로그인|login|sign.?in/.test(t); } catch(e){ return false; }
-      });
-      if (loginBtn) { speak('로그인되어 있지 않습니다. 로그인하려면 로그인이라고 말씀해주세요.'); return false; }
-      speak('로그인 상태를 확인할 수 없습니다. 페이지를 확인해주세요.');
+
+      // 사용자명 노출로 판단 (헤더, 상단 영역)
+      try {
+        var possibleNameEls = Array.from(document.querySelectorAll('.header-user, [class*="user"], [id*="user"], .gnb_user, .my-info'));
+        for (var k=0;k<possibleNameEls.length;k++) {
+          try {
+            var txt = (possibleNameEls[k].innerText || possibleNameEls[k].textContent || '').trim();
+            if (txt && /[가-힣]{2,}/.test(txt)) { speak('로그인되어 있습니다.'); return true; }
+          } catch(e){}
+        }
+      } catch(e){}
+
+      // 기본적으로 로그인 관련 버튼이나 링크가 보이면 미로그인으로 간주
+      try {
+        var loginBtn = Array.from(document.querySelectorAll('a,button')).some(function(el){
+          try { var t = (el.innerText||el.value||'').replace(/\s+/g,''); return /로그인|login|sign\s?in/.test(t); } catch(e){ return false; }
+        });
+        if (loginBtn) { speak('로그인되어 있지 않습니다.'); return false; }
+      } catch(e){}
+
+      speak('로그인 상태를 확인할 수 없습니다.');
       return null;
     } catch (err) {
       console.warn('[CDA][coupangAssist] checkLoginStatus error', err);
