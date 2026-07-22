@@ -337,30 +337,44 @@
 
   window.CDACoupangAssist.checkLoginStatus = function() {
     try {
-      // 쿠팡 로그인 여부: 마이쿠팡 링크 또는 logout URL로 판단 (구체적 셀렉터 우선)
-      var loggedInSelectors = [
-        'a[href*="logout"]',
-        'a[href*="member/logout"]',
-        'a[href*="mypage"]',
-        'a[href*="my-page"]',
+      // 로그인 여부 추정: 마이페이지/로그아웃 링크, 헤더에 사용자명 등으로 확인
+      var positive = [
+        'a[href*="/logout"]', 'a.logout',
+        'a[href*="/mypage"]', '[class*="mypage"]', '[class*="myaccount"]',
+        '[class*="header-user"]', '[aria-label*="마이"]', '[aria-label*="내정보"]',
+        '.header-user', '.mycoupang',
+        'a[href*="member/logout"]', 'a[aria-label*="마이쿠팡"]', 'a[title*="마이쿠팡"]',
         '[data-log*="mypage"]',
-        'a[aria-label*="마이쿠팡"]',
-        'a[title*="마이쿠팡"]',
       ];
-      for (var i = 0; i < loggedInSelectors.length; i++) {
+      for (var i = 0; i < positive.length; i++) {
         try {
-          var el = document.querySelector(loggedInSelectors[i]);
-          if (el && el.offsetWidth) { speak('로그인 되었습니다.'); return true; }
+          var el = document.querySelector(positive[i]);
+          if (el && el.offsetWidth) { speak('로그인되어 있습니다.'); return true; }
         } catch(e) {}
       }
-      // 로그인 버튼이 헤더에 보이면 미로그인
-      var loginLink = document.querySelector(
-        'a[href*="login"], a[href*="member/login"], button[class*="login"]'
-      );
-      if (loginLink && loginLink.offsetWidth) {
-        speak('로그인이 안 되었습니다.');
-        return false;
-      }
+      // 헤더/상단 영역에서 한글 사용자명 노출 여부로 판단
+      try {
+        var nameEls = Array.from(document.querySelectorAll(
+          '.header-user, [class*="user"], [id*="user"], .gnb_user, .my-info, [class*="memberName"]'
+        ));
+        for (var k = 0; k < nameEls.length; k++) {
+          var txt = (nameEls[k].innerText || nameEls[k].textContent || '').trim();
+          if (txt && /[가-힣]{2,}/.test(txt) && nameEls[k].offsetWidth) {
+            speak('로그인되어 있습니다.');
+            return true;
+          }
+        }
+      } catch(e) {}
+      // 로그인 버튼/링크가 보이면 미로그인으로 판단
+      try {
+        var loginVisible = Array.from(document.querySelectorAll('a, button')).some(function(el) {
+          try {
+            var t = (el.innerText || el.value || '').replace(/\s+/g, '');
+            return el.offsetWidth && /^(로그인|login|signin)$/.test(t.toLowerCase());
+          } catch(e) { return false; }
+        });
+        if (loginVisible) { speak('로그인되어 있지 않습니다.'); return false; }
+      } catch(e) {}
       speak('로그인 상태를 확인할 수 없습니다.');
       return null;
     } catch (err) {

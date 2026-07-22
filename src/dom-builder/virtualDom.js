@@ -85,10 +85,13 @@
           s += '현재 품절입니다. 구매가 불가합니다.';
           return s;
         }
-        if (feat._discountRate) s += feat._discountRate + '퍼센트 할인 중. ';
-        if (feat._originalPrice) s += '정가 ' + feat._originalPrice + ', ';
-        s += feat._priceText || rawText.slice(0, 40);
-        s += '. 담아줘 라고 말하면 장바구니에 담습니다.';
+        if (feat._originalPrice) s += '정가 ' + feat._originalPrice + '. ';
+        if (feat._discountRate) s += feat._discountRate + '퍼센트 할인. ';
+        // rawText 마지막 줄이 판매가이므로 "판매가" 접두어 붙임
+        var priceLines = rawText.split('\n').map(function(l) { return l.trim(); }).filter(Boolean);
+        var saleLine = priceLines[priceLines.length - 1] || (feat._priceText || '');
+        s += '판매가 ' + saleLine + '. ';
+        s += '담아줘 라고 말하면 장바구니에 담습니다.';
         return s;
       }
 
@@ -133,8 +136,7 @@
     }
   }
 
-  // ─── 전체 요약 섹션 빌드 (오버레이 첫 번째 섹션) ──────────────────────────
-  // 상품명 + 가격 + 배송 + 리뷰를 한 번에 음성으로 안내
+  // ─── 전체 요약 섹션 빌드 (좌: 이미지 풀스크린 / 우: 핵심 정보) ──────────
   function buildSummarySection(filtered, totalSections) {
     var titleNode    = filtered.find(function(n) { return n.role === 'productTitle'; });
     var priceNode    = filtered.find(function(n) { return n.role === 'price'; });
@@ -142,102 +144,245 @@
     var reviewNode   = filtered.find(function(n) { return n.role === 'review'; });
 
     var titleText = titleNode ? cleanText(titleNode.features._node, 80) : '상품명 없음';
-    var pf        = priceNode    ? priceNode.features    : {};
-    var df        = deliveryNode ? deliveryNode.features : {};
-    var rf        = reviewNode   ? reviewNode.features   : {};
+    var pf = priceNode    ? priceNode.features    : {};
+    var df = deliveryNode ? deliveryNode.features : {};
+    var rf = reviewNode   ? reviewNode.features   : {};
 
-    // 요약 TTS 구성
-    var tts = titleText + '. ';
-    if (pf._outOfStock)   tts += '현재 품절입니다. ';
-    else if (pf._priceText) {
-      if (pf._discountRate) tts += pf._discountRate + '% 할인 중. ';
-      tts += '가격 ' + pf._priceText + '. ';
+    // ── 가격 정보: 공통 함수로 추출 ─────────────────────────────────────────
+    var _pi = pf._outOfStock ? { sale: '품절', orig: '', disc: '' } : extractPriceInfo();
+    if (!_pi.sale && pf._priceText) _pi.sale = pf._priceText;
+    var salePrice    = _pi.sale    || '-';
+    var origPrice    = _pi.orig    || '';
+    var discountRate = _pi.disc    || '';
+
+    var priceDisplay = salePrice;
+    if (origPrice || discountRate) {
+      var lines = [];
+      if (origPrice)    lines.push('정가 ' + origPrice);
+      if (discountRate) lines.push(discountRate + ' 할인');
+      lines.push('판매가 ' + salePrice);
+      priceDisplay = lines.join('\n');
     }
-    if (df._rocketDelivery) tts += '로켓배송. ';
-    if (df._deliveryDate)   tts += df._deliveryDate + ' 도착 예정. ';
-    if (rf._rating)         tts += '5점 만점에 ' + rf._rating + '점';
-    if (rf._reviewCount)    tts += ', 리뷰 ' + rf._reviewCount.toLocaleString() + '개';
-    if (rf._rating || rf._reviewCount) tts += '. ';
+
+    // ── 배송 정보: body 텍스트 기반 (클래스명 불필요) ───────────────────────
+    var bodyText = document.body ? (document.body.innerText || '') : '';
+    var isRocket = /로켓배송|로켓프레시/.test(bodyText);
+    var isFree   = /무료배송|배송비\s*무료|배송비\s*0원/.test(bodyText);
+    // 도착 예정일 텍스트 추출
+    var arrivalDisplay = '';
+    var arrivalM = bodyText.match(/(?:내일|오늘|모레)[^\n]{0,15}도착\s*예정/) ||
+                   bodyText.match(/\d+\/\d+[^\n]{0,10}도착/) ||
+                   bodyText.match(/도착\s*예정[^\n]{0,20}/);
+    if (arrivalM) arrivalDisplay = arrivalM[0].replace(/\s+/g, ' ').trim();
+    var deliveryDisplay = (isRocket ? '🚀 로켓' : '일반') + ', ' + (isFree ? '무료' : '유료');
+    if (arrivalDisplay) deliveryDisplay += '\n' + arrivalDisplay;
+
+    // ── 별점: JSON-LD → itemprop → aria-label → 단독 텍스트 순서 탐색 ──────
+    var ratingVal = rf._rating || '';
+    if (!ratingVal) {
+      try {
+        // 1순위: JSON-LD 구조화 데이터 (SEO용으로 거의 모든 쇼핑몰이 포함)
+        var ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+        for (var li = 0; li < ldScripts.length && !ratingVal; li++) {
+          try {
+            var ld = JSON.parse(ldScripts[li].textContent || '');
+            var ldArr = Array.isArray(ld) ? ld : [ld];
+            for (var lj = 0; lj < ldArr.length && !ratingVal; lj++) {
+              var rv = ldArr[lj] && ldArr[lj].aggregateRating && ldArr[lj].aggregateRating.ratingValue;
+              if (rv) ratingVal = parseFloat(rv).toFixed(1);
+            }
+          } catch(e) {}
+        }
+      } catch(e) {}
+    }
+    if (!ratingVal) {
+      try {
+        // 2순위: itemprop="ratingValue"
+        var rvEl = document.querySelector('[itemprop="ratingValue"]');
+        if (rvEl) {
+          var rvTxt = rvEl.getAttribute('content') || rvEl.innerText || '';
+          var rvM = rvTxt.match(/([1-5])[.,](\d)/);
+          if (rvM) ratingVal = rvM[1] + '.' + rvM[2];
+        }
+      } catch(e) {}
+    }
+    if (!ratingVal) {
+      try {
+        // 3순위: title 속성에 "x.x점" 포함
+        var titleEls = document.querySelectorAll('[title]');
+        for (var ti = 0; ti < titleEls.length && !ratingVal; ti++) {
+          var tAttr = titleEls[ti].getAttribute('title') || '';
+          var tM = tAttr.match(/([1-5])[.,](\d)\s*(?:점|star)/i);
+          if (tM) ratingVal = tM[1] + '.' + tM[2];
+        }
+      } catch(e) {}
+    }
+    if (!ratingVal) {
+      try {
+        // 4순위: aria-label에 "x.x점"
+        var ariaEls = document.querySelectorAll('[aria-label]');
+        for (var ai = 0; ai < ariaEls.length && !ratingVal; ai++) {
+          var al = ariaEls[ai].getAttribute('aria-label') || '';
+          var am = al.match(/([1-5])[.,](\d)\s*점/);
+          if (am) ratingVal = am[1] + '.' + am[2];
+        }
+      } catch(e) {}
+    }
+    if (!ratingVal) {
+      try {
+        // 5순위: 단독으로 "4.5" 형태 텍스트 노드
+        var allEls = document.querySelectorAll('*');
+        for (var ei = 0; ei < allEls.length && !ratingVal; ei++) {
+          var el2 = allEls[ei];
+          if (el2.children.length > 0) continue;
+          var t2 = (el2.innerText || '').trim();
+          if (/^[1-5]\.\d$/.test(t2)) ratingVal = t2;
+        }
+      } catch(e) {}
+    }
+    var ratingDisplay = ratingVal ? '★ ' + ratingVal : '없음';
+
+    // ── TTS ─────────────────────────────────────────────────────────────────
+    var tts = titleText + '. ';
+    if (pf._outOfStock) tts += '현재 품절입니다. ';
+    else {
+      if (origPrice && discountRate) tts += '정가 ' + origPrice + ', ' + discountRate + ' 할인해서 ' + salePrice + '. ';
+      else if (salePrice && salePrice !== '-') tts += '가격 ' + salePrice + '. ';
+    }
+    tts += deliveryDisplay + '. ';
+    if (rf._rating) tts += '별점 ' + rf._rating + '점. ';
     tts += '스페이스를 누르고 말씀하거나 스크롤해서 각 섹션을 탐색하세요.';
 
-    // 섹션 DOM
+    // ── 섹션 컨테이너 (가로 2분할) ──────────────────────────────────────────
     const sec = document.createElement('section');
     sec.id = 'cda-section-summary';
     sec.className = 'cda-section';
     sec.setAttribute('data-role', 'summary');
-    sec.style.background = '#070b14';
     sec.setAttribute('aria-label', '상품 전체 요약');
+    sec.style.cssText = 'flex-direction:row;background:#060c18;overflow:hidden;';
     sec._cdaSummaryTTS = tts;
 
-    const inner = document.createElement('div');
-    inner.className = 'cda-section-inner';
-    inner.style.gap = '14px';
+    // ── 왼쪽: 상품 이미지 풀스크린 ──────────────────────────────────────────
+    const leftCol = document.createElement('div');
+    leftCol.setAttribute('aria-hidden', 'true');
+    leftCol.style.cssText =
+      'flex:1;position:relative;overflow:hidden;background:#0a1020;cursor:zoom-in;';
 
-    // 아이콘
-    const icon = document.createElement('div');
-    icon.className = 'cda-role-icon';
-    icon.style.color = '#94a3b8';
-    icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = '🛍️';
-    inner.appendChild(icon);
+    const prodImg = findProductImage();
+    if (prodImg && prodImg.src) {
+      const imgEl = document.createElement('img');
+      imgEl.src = prodImg.src;
+      imgEl.alt = '';
+      imgEl.style.cssText =
+        'width:100%;height:100%;object-fit:contain;display:block;' +
+        'transition:transform 0.25s ease;transform-origin:50% 50%;';
+      // 호버 줌
+      leftCol.addEventListener('mousemove', function(ev) {
+        var r = leftCol.getBoundingClientRect();
+        var ox = ((ev.clientX - r.left) / r.width * 100).toFixed(1);
+        var oy = ((ev.clientY - r.top)  / r.height * 100).toFixed(1);
+        imgEl.style.transformOrigin = ox + '% ' + oy + '%';
+        imgEl.style.transform = 'scale(2.2)';
+      });
+      leftCol.addEventListener('mouseleave', function() {
+        imgEl.style.transform = 'scale(1)';
+        imgEl.style.transformOrigin = '50% 50%';
+      });
+      leftCol.appendChild(imgEl);
+    } else {
+      leftCol.style.display = 'flex';
+      leftCol.style.alignItems = 'center';
+      leftCol.style.justifyContent = 'center';
+      leftCol.style.fontSize = '80px';
+      leftCol.textContent = '🛍️';
+    }
 
-    // 레이블
-    const lbl = document.createElement('div');
-    lbl.className = 'cda-role-label';
-    lbl.style.cssText = 'color:#94a3b8;border-color:#94a3b8;';
-    lbl.textContent = '상품 요약';
-    inner.appendChild(lbl);
+    // 좌/우 구분선
+    const divider = document.createElement('div');
+    divider.setAttribute('aria-hidden', 'true');
+    divider.style.cssText = 'width:1px;background:rgba(255,255,255,0.07);flex-shrink:0;';
+
+    // ── 오른쪽: 핵심 정보 ───────────────────────────────────────────────────
+    const rightCol = document.createElement('div');
+    rightCol.style.cssText =
+      'flex:1;display:flex;flex-direction:column;padding:36px 32px;overflow:hidden;min-width:0;';
+
+    // 헤더
+    const hdr = document.createElement('div');
+    hdr.setAttribute('aria-hidden', 'true');
+    hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin-bottom:28px;flex-shrink:0;';
+    hdr.innerHTML =
+      '<span style="display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;' +
+        'color:rgba(241,245,249,0.45);">' +
+        '<span>♿</span><span>브리퐁 접근성 뷰</span>' +
+      '</span>' +
+      '<span style="font-size:11px;font-weight:700;padding:4px 12px;border-radius:20px;' +
+        'background:rgba(96,165,250,0.15);border:1px solid rgba(96,165,250,0.3);color:#60a5fa;">' +
+        '핵심 정보 ' + totalSections + '개' +
+      '</span>';
+    rightCol.appendChild(hdr);
 
     // 상품명
     const nameEl = document.createElement('div');
-    nameEl.className = 'cda-content-text';
-    nameEl.style.fontSize = 'clamp(20px,3.5vw,30px)';
+    nameEl.style.cssText =
+      'font-size:clamp(18px,2.6vw,28px);font-weight:800;color:#f1f5f9;' +
+      'line-height:1.4;word-break:keep-all;margin-bottom:28px;flex-shrink:0;';
     nameEl.textContent = titleText;
-    inner.appendChild(nameEl);
+    rightCol.appendChild(nameEl);
 
-    // 핵심 정보 칩
-    const chips = document.createElement('div');
-    chips.setAttribute('aria-hidden', 'true');
-    chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-bottom:16px;';
+    // ── 정보 셀 3개 (가격 | 배송 | 리뷰) ──────────────────────────────────
+    const grid = document.createElement('div');
+    grid.setAttribute('aria-hidden', 'true');
+    grid.style.cssText =
+      'display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;flex:1;align-content:stretch;margin-bottom:24px;';
 
-    function chip(label, color) {
-      const el = document.createElement('span');
-      el.style.cssText =
-        'padding:8px 18px;border-radius:24px;font-size:15px;font-weight:600;' +
-        'border:1.5px solid ' + color + ';color:' + color + ';background:' + color + '18;';
-      el.textContent = label;
-      return el;
+    function infoCell(label, value, color) {
+      const cell = document.createElement('div');
+      cell.style.cssText =
+        'background:rgba(255,255,255,0.045);border:1px solid rgba(255,255,255,0.08);' +
+        'border-radius:16px;padding:20px 18px;display:flex;flex-direction:column;justify-content:center;';
+      const lb = document.createElement('div');
+      lb.style.cssText =
+        'font-size:15px;font-weight:700;color:#f1f5f9;margin-bottom:10px;';
+      lb.textContent = label;
+      const vl = document.createElement('div');
+      vl.style.cssText =
+        'font-size:clamp(14px,1.8vw,22px);font-weight:800;color:' + (color || '#f1f5f9') + ';' +
+        'line-height:1.4;word-break:keep-all;white-space:pre-line;';
+      vl.textContent = value;
+      cell.appendChild(lb);
+      cell.appendChild(vl);
+      return cell;
     }
 
-    if (pf._outOfStock) {
-      chips.appendChild(chip('품절', '#ef4444'));
-    } else if (pf._priceText) {
-      const priceLabel = (pf._discountRate ? pf._discountRate + '% ↓ ' : '') + pf._priceText;
-      chips.appendChild(chip('💰 ' + priceLabel, '#fbbf24'));
-    }
-    if (df._rocketDelivery || df._deliveryDate) {
-      const dLabel = (df._rocketDelivery ? '🚀 로켓' : '📦') + (df._deliveryDate ? ' ' + df._deliveryDate : '');
-      chips.appendChild(chip(dLabel, '#22d3ee'));
-    }
-    if (rf._rating) {
-      const rLabel = '⭐ ' + rf._rating + '점' + (rf._reviewCount ? ' (' + rf._reviewCount.toLocaleString() + '개)' : '');
-      chips.appendChild(chip(rLabel, '#34d399'));
-    }
-    if (chips.children.length) inner.appendChild(chips);
+    grid.appendChild(infoCell('💰  가격', priceDisplay, pf._outOfStock ? '#ef4444' : '#fbbf24'));
+    grid.appendChild(infoCell('📦  배송', deliveryDisplay, '#22d3ee'));
+    grid.appendChild(infoCell('⭐  리뷰', ratingDisplay, '#34d399'));
+    rightCol.appendChild(grid);
 
-    // 읽어주기 버튼
-    const speakBtn = document.createElement('button');
-    speakBtn.className = 'cda-speak-btn';
-    speakBtn.style.cssText = 'color:#94a3b8;border-color:rgba(148,163,184,0.5);';
-    speakBtn.innerHTML = '🔊&nbsp; 전체 요약 듣기';
-    speakBtn.setAttribute('aria-label', '상품 전체 요약 읽어주기');
-    speakBtn.addEventListener('click', function(e) {
-      e.stopPropagation();
-      speak(tts);
-    });
-    inner.appendChild(speakBtn);
+    // ── 읽어주기 버튼 ───────────────────────────────────────────────────────
+    const readBtn = document.createElement('button');
+    readBtn.style.cssText =
+      'width:100%;min-height:64px;border-radius:16px;border:none;flex-shrink:0;' +
+      'background:linear-gradient(135deg,#1d4ed8,#3b82f6);color:#fff;' +
+      'font-size:20px;font-weight:800;cursor:pointer;display:flex;' +
+      'align-items:center;justify-content:space-between;padding:0 24px;' +
+      'font-family:inherit;box-shadow:0 4px 24px rgba(37,99,235,0.5);transition:opacity 0.15s;';
+    readBtn.setAttribute('aria-label', '핵심 정보 읽어주기');
+    readBtn.innerHTML =
+      '<span style="display:flex;align-items:center;gap:12px;">' +
+        '<span style="font-size:24px">🔊</span><span>핵심 정보 읽어주기</span>' +
+      '</span>' +
+      '<span style="font-size:12px;font-weight:700;padding:6px 14px;border-radius:8px;' +
+        'background:rgba(255,255,255,0.2);letter-spacing:0.05em;">SPACE</span>';
+    readBtn.addEventListener('click', function(e) { e.stopPropagation(); speak(tts); });
+    readBtn.addEventListener('mouseenter', function() { this.style.opacity = '0.88'; });
+    readBtn.addEventListener('mouseleave', function() { this.style.opacity = '1'; });
+    rightCol.appendChild(readBtn);
 
-    sec.appendChild(inner);
+    sec.appendChild(leftCol);
+    sec.appendChild(divider);
+    sec.appendChild(rightCol);
 
     const hint = document.createElement('div');
     hint.className = 'cda-scroll-hint';
@@ -245,13 +390,66 @@
     hint.textContent = '↓  스크롤하면 상세 정보';
     sec.appendChild(hint);
 
-    const counter = document.createElement('div');
-    counter.className = 'cda-counter';
-    counter.setAttribute('aria-hidden', 'true');
-    counter.textContent = '요약 / ' + (totalSections + 1);
-    sec.appendChild(counter);
-
     return { section: sec, tts: tts };
+  }
+
+  // ─── 가격 정보 통합 추출 (요약·가격 섹션 공용) ───────────────────────────
+  function extractPriceInfo() {
+    var sale = '', orig = '', disc = '';
+    try {
+      // 판매가: 화면에서 폰트 가장 큰 "숫자원" 요소
+      var cands = [];
+      document.querySelectorAll('*').forEach(function(el) {
+        if (el.children.length > 0) return;
+        var t = (el.innerText || '').trim().replace(/\s+/g, '');
+        var m = t.match(/^([\d,]+)원$/);
+        if (!m) return;
+        var num = parseInt(m[1].replace(/,/g, ''));
+        if (num < 1000) return;
+        var st = window.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') return;
+        cands.push({ text: t, num: num, fs: parseFloat(st.fontSize) || 12 });
+      });
+      cands.sort(function(a, b) { return b.fs - a.fs; });
+      if (cands.length) sale = cands[0].text;
+    } catch(e) {}
+    try {
+      // 정가: del/s 태그 또는 line-through 스타일
+      var origEl = document.querySelector('del, s');
+      if (!origEl) {
+        document.querySelectorAll('*').forEach(function(el) {
+          if (origEl || el.children.length > 0) return;
+          var st = window.getComputedStyle(el);
+          if ((st.textDecorationLine || st.textDecoration || '').includes('line-through')) {
+            var t = (el.innerText || '').trim().replace(/\s+/g, '');
+            if (/^[\d,]+원$/.test(t) && parseInt(t.replace(/[^\d]/g, '')) > 1000) origEl = el;
+          }
+        });
+      }
+      if (origEl) {
+        var ot = (origEl.innerText || '').trim().replace(/\s+/g, '');
+        var om = ot.match(/[\d,]+원/);
+        if (om) orig = om[0];
+      }
+    } catch(e) {}
+    // 할인율: 정가·판매가가 모두 있으면 직접 계산 (가장 정확)
+    if (orig && sale) {
+      var origN = parseInt(orig.replace(/[^\d]/g, ''));
+      var saleN = parseInt(sale.replace(/[^\d]/g, ''));
+      if (origN > saleN && origN > 0) {
+        var calc = Math.round((origN - saleN) / origN * 100);
+        if (calc >= 1 && calc <= 99) disc = calc + '%';
+      }
+    }
+    // 계산 불가면 페이지 텍스트에서 추출
+    if (!disc) {
+      try {
+        var bTxt = document.body ? (document.body.innerText || '') : '';
+        var dm = bTxt.match(/(\d{1,2})\s*%\s*(?:할인|OFF)/i);
+        if (dm && parseInt(dm[1]) >= 1 && parseInt(dm[1]) <= 99) disc = dm[1] + '%';
+      } catch(e) {}
+    }
+    return { sale: sale, orig: orig, disc: disc };
   }
 
   // ─── 역할별 최적 표시 텍스트 추출 ─────────────────────────────────────────
@@ -259,21 +457,16 @@
     var feat = features || {};
 
     if (role === 'price') {
-      // 구조화 데이터 우선 사용
-      if (feat._priceText) {
-        var lines = [];
-        if (feat._discountRate) lines.push(feat._discountRate + '% 할인');
-        if (feat._originalPrice) lines.push('정가 ' + feat._originalPrice);
-        lines.push(feat._priceText);
-        return lines.join('\n');
+      var pi = extractPriceInfo();
+      if (!pi.sale) return '가격 정보를 찾지 못했습니다';
+      if (pi.orig || pi.disc) {
+        var pLines = [];
+        if (pi.orig)    pLines.push('정가 ' + pi.orig);
+        if (pi.disc)    pLines.push(pi.disc + ' 할인');
+        pLines.push('판매가 ' + pi.sale);
+        return pLines.join('\n');
       }
-      // 가격 관련 요소 직접 탐색
-      var priceEl = originalNode.querySelector &&
-        (originalNode.querySelector('[class*="sale-price"]') ||
-         originalNode.querySelector('[class*="price-value"]') ||
-         originalNode.querySelector('[class*="finalPrice"]') ||
-         originalNode.querySelector('strong'));
-      return cleanText(priceEl || originalNode, 60);
+      return pi.sale;
     }
 
     if (role === 'productTitle') {
@@ -286,22 +479,17 @@
     }
 
     if (role === 'delivery') {
-      var nText = cleanText(originalNode, 300);
-      var parts = [];
-      if (feat._rocketDelivery) parts.push('🚀 로켓배송');
-      if (feat._freeDelivery)   parts.push('무료 배송');
-      // 도착 예정일 — features에 있으면 사용, 없으면 노드 텍스트에서 추출
-      if (feat._deliveryDate) {
-        parts.push('📅 ' + feat._deliveryDate + ' 도착 예정');
-      } else {
-        var dateM = nText.match(/((?:오늘|내일|모레)[^\n]*도착[^\n]*)/);
-        if (dateM) parts.push('📅 ' + dateM[1].trim());
-      }
-      // 주문 마감 시간
-      var cutoffM = nText.match(/([0-9]+\s*시간\s*[0-9]*\s*분?\s*내\s*주문\s*시)/);
-      if (cutoffM) parts.push('⏰ ' + cutoffM[1].trim());
-      if (parts.length) return parts.join('\n');
-      return nText.slice(0, 150);
+      // body 전체 텍스트 기반 — 클래스명 불필요, 반품/교환 정보 제외
+      var bTxt = document.body ? (document.body.innerText || '') : '';
+      var isRkt = /로켓배송|로켓프레시/.test(bTxt);
+      var isFre = /무료배송|배송비\s*무료|배송비\s*0원/.test(bTxt);
+      var dParts = [];
+      dParts.push(isRkt ? '🚀 로켓배송' : '일반배송');
+      dParts.push(isFre ? '무료' : '유료');
+      var dArrM = bTxt.match(/(?:내일|오늘|모레)[^\n]{0,20}도착\s*예정/) ||
+                  bTxt.match(/\d+\/\d+[^\n]{0,10}도착/);
+      if (dArrM) dParts.push(dArrM[0].replace(/\s+/g, ' ').trim());
+      return dParts.join(' · ');
     }
 
     if (role === 'review') {
@@ -452,6 +640,10 @@
       #cda-root .cda-section[data-role="optionSelector"] { background: #090c28; }
       #cda-root .cda-section[data-role="review"]         { background: #031410; }
       #cda-root .cda-section[data-role="detail"]         { background: #0d1117; }
+
+      /* 요약 섹션은 좌우 분할 — 좌측 바 없음 */
+      #cda-root .cda-section[data-role="summary"] { flex-direction: row !important; }
+      #cda-root .cda-section[data-role="summary"]::after { display: none; }
 
       /* 역할 색 좌측 바 */
       #cda-root .cda-section::after {
@@ -831,6 +1023,24 @@
   // ─── 리뷰 섹션 시각 카드 빌드 ───────────────────────────────────────────────
   function buildRichReviewContent(inner, features, accent) {
     var feat = features || {};
+
+    // JSON-LD에서 별점/리뷰수 추출 — 항상 우선 적용
+    try {
+      var ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+      for (var li = 0; li < ldScripts.length; li++) {
+        var ld = JSON.parse(ldScripts[li].textContent || '');
+        var ldArr = Array.isArray(ld) ? ld : [ld];
+        for (var lj = 0; lj < ldArr.length; lj++) {
+          var agr = ldArr[lj] && ldArr[lj].aggregateRating;
+          if (!agr) continue;
+          if (agr.ratingValue) feat._rating = parseFloat(agr.ratingValue).toFixed(1);
+          if (agr.ratingCount) feat._reviewCount = parseInt(String(agr.ratingCount).replace(/[^0-9]/g, ''));
+          break;
+        }
+        if (feat._rating) break;
+      }
+    } catch(e) {}
+
     var rating = parseFloat(feat._rating) || 0;
 
     // 1. 별 시각화
@@ -941,26 +1151,70 @@
 
   // ─── 상품 이미지 찾기 (고화질 우선, lazy-load 대응) ──────────────────────
   function findProductImage() {
-    var selectors = [
-      '.prod-image__detail img',
-      '#product-images img',
-      '[class*="prod-image__detail"] img',
-      '[class*="prod-image-viewer"] img',
-      '.prod-img > img',
-      '.main-image img',
-      '[class*="main-img"] img',
-      '.detail-main-image img',
-    ];
-    for (var i = 0; i < selectors.length; i++) {
-      try {
-        var el = document.querySelector(selectors[i]);
-        if (!el) continue;
-        // lazy-load 대응 — data-src 우선
-        var src = el.getAttribute('data-src') || el.getAttribute('data-lazy-src') || el.src || '';
-        if (!src || src.startsWith('data:') || /icon|logo/.test(src)) continue;
-        if (src !== el.src) el.src = src; // 실제 URL로 강제 세팅
-        return el;
-      } catch(e) {}
+    // 0순위: JSON-LD에 image URL이 있으면 가장 확실함
+    try {
+      var ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+      for (var li = 0; li < ldScripts.length; li++) {
+        var ld = JSON.parse(ldScripts[li].textContent || '');
+        var ldArr = Array.isArray(ld) ? ld : [ld];
+        for (var lj = 0; lj < ldArr.length; lj++) {
+          var ldImg = ldArr[lj] && ldArr[lj].image;
+          var imgUrl = Array.isArray(ldImg) ? ldImg[0] : ldImg;
+          if (imgUrl && typeof imgUrl === 'string' && /coupangcdn\.com/.test(imgUrl)) {
+            var el = document.createElement('img');
+            el.src = imgUrl;
+            el.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block;';
+            return el;
+          }
+        }
+      }
+    } catch(e) {}
+
+    // 클래스명 없이 점수 기반으로 상품 대표 이미지 선택
+    var scored = [];
+    try {
+      Array.from(document.querySelectorAll('img')).forEach(function(img) {
+        var src = img.getAttribute('data-src') || img.getAttribute('data-lazy') ||
+                  img.getAttribute('data-original') || img.src || '';
+        if (!src || src.startsWith('data:')) return;
+        if (/icon|logo|banner|sprite|arrow|btn|gnb|nav/i.test(src)) return;
+
+        var score = 0;
+
+        // 쿠팡 CDN 도메인이면 큰 보너스
+        if (/coupangcdn\.com/.test(src)) score += 60;
+        // 상품 이미지 URL 패턴
+        if (/\/items\/|\/vendorItems\/|\/thumbnail\//.test(src)) score += 30;
+        if (/product|goods|item/i.test(src)) score += 10;
+
+        // 실제 렌더링 크기
+        var w = img.naturalWidth  || img.offsetWidth  || img.width  || 0;
+        var h = img.naturalHeight || img.offsetHeight || img.height || 0;
+        var minSide = Math.min(w, h);
+        if (minSide > 400) score += 50;
+        else if (minSide > 200) score += 30;
+        else if (minSide > 80)  score += 10;
+        else score -= 30; // 너무 작으면 아이콘
+
+        // 화면 상단 좌측에 위치할수록 보너스 (상품 갤러리 위치)
+        var rect = img.getBoundingClientRect();
+        if (rect.top >= 0 && rect.top < window.innerHeight * 0.8) score += 20;
+        if (rect.left < window.innerWidth * 0.6) score += 10;
+
+        // 숨겨진 요소 제외
+        var style = window.getComputedStyle(img);
+        if (style.display === 'none' || style.visibility === 'hidden') return;
+
+        scored.push({ img: img, src: src, score: score });
+      });
+    } catch(e) {}
+
+    scored.sort(function(a, b) { return b.score - a.score; });
+
+    if (scored.length && scored[0].score > 0) {
+      var best = scored[0];
+      if (best.src !== best.img.src) best.img.src = best.src;
+      return best.img;
     }
     return null;
   }
@@ -1038,9 +1292,11 @@
         textEl.style.color = '#475569';
         textEl.style.fontSize = '20px';
         section._cdaDetailRawText = rawText; // observer에서 AI 요약 시 활용
+      } else if (role === 'delivery') {
+        // 배송 섹션은 뱃지 영역에서 표시 — 텍스트 요소 숨김
+        textEl.style.display = 'none';
       } else {
         textEl.textContent = rawText;
-        if (role === 'delivery') textEl.style.whiteSpace = 'pre-line';
       }
       inner.appendChild(textEl);
     }
@@ -1116,19 +1372,32 @@
       }
     }
 
-    // ── 배송 섹션 전용: 로켓배송 강조 뱃지 ──────────────
+    // ── 배송 섹션 전용: 로켓배송 뱃지 + 도착 예정일 ──────────────
     if (role === 'delivery') {
-      const rawText = cleanText(originalNode, 200);
-      if (/로켓배송/.test(rawText)) {
+      var bodyInnerText = document.body ? (document.body.innerText || '') : '';
+      if (/로켓배송|로켓프레시/.test(bodyInnerText)) {
         const badge = document.createElement('div');
         badge.setAttribute('aria-hidden', 'true');
         badge.style.cssText =
           'display:inline-flex;align-items:center;gap:8px;padding:10px 24px;' +
           'background:rgba(34,211,238,0.12);border:1.5px solid rgba(34,211,238,0.5);' +
           'border-radius:50px;font-size:18px;font-weight:700;color:#22d3ee;' +
-          'margin-bottom:20px;letter-spacing:0.04em;';
+          'margin-bottom:16px;letter-spacing:0.04em;';
         badge.textContent = '🚀 로켓배송';
         inner.insertBefore(badge, speakBtn);
+      }
+      // 도착 예정일 추출 (body 전체 텍스트에서)
+      var arrM = bodyInnerText.match(/(?:내일|오늘|모레)[^\n]{0,20}도착\s*예정/) ||
+                 bodyInnerText.match(/\d+\/\d+[^\n]{0,10}도착/) ||
+                 bodyInnerText.match(/도착\s*예정[^\n]{0,20}/);
+      if (arrM) {
+        var arrEl = document.createElement('div');
+        arrEl.setAttribute('aria-hidden', 'true');
+        arrEl.style.cssText =
+          'font-size:20px;font-weight:700;color:#a5f3fc;margin-bottom:20px;' +
+          'display:flex;align-items:center;gap:8px;';
+        arrEl.textContent = '📅 ' + arrM[0].replace(/\s+/g, ' ').trim();
+        inner.insertBefore(arrEl, speakBtn);
       }
     }
 
@@ -1274,6 +1543,9 @@
     const sections = [];
     const targetMap = {};
 
+    // 섹션 표시 순서: 상품명 → 가격 → 배송 → 리뷰 → 구매버튼 → 옵션 → 상세
+    const ROLE_ORDER = ['productTitle', 'price', 'delivery', 'review', 'buyButton', 'optionSelector', 'detail'];
+
     filtered.forEach(({ cdaNodeId, features, score, role }) => {
       if (!features._node || !ROLE_ID_MAP[role] || seenRoles.has(role)) return;
       seenRoles.add(role);
@@ -1282,6 +1554,13 @@
         id: ROLE_ID_MAP[role], cdaNodeId,
         label: (ROLE_META[role] || {}).label || role,
       };
+    });
+
+    // 고정 순서로 재정렬
+    orderedRoles.sort(function(a, b) {
+      var ai = ROLE_ORDER.indexOf(a); var bi = ROLE_ORDER.indexOf(b);
+      if (ai === -1) ai = 99; if (bi === -1) bi = 99;
+      return ai - bi;
     });
 
     const total = orderedRoles.length;
@@ -1315,11 +1594,71 @@
         const sec = buildSection(
           role, meta, ROLE_ID_MAP[role], item.cdaNodeId,
           item.score, item.features._node, i + 1, total,
-          item.features  // 구조화 데이터 전달
+          item.features
         );
         sections.push(sec);
         root.appendChild(sec);
       });
+
+      // ── 가격 섹션 폴백: 휴리스틱이 못 잡은 경우 직접 생성 ──────────────
+      const hasPriceSection = orderedRoles.includes('price');
+      if (!hasPriceSection) {
+        const priceText = extractSectionDisplayText('price', document.body, {});
+        if (priceText && priceText !== '가격 정보를 찾지 못했습니다') {
+          const priceMeta = ROLE_META['price'];
+          const priceSec = document.createElement('section');
+          priceSec.id = 'cda-section-price';
+          priceSec.className = 'cda-section';
+          priceSec.setAttribute('data-role', 'price');
+          priceSec.setAttribute('role', 'region');
+          priceSec.setAttribute('aria-label', '가격 정보');
+          priceSec._cdaFeatures = {};
+          const pInner = document.createElement('div');
+          pInner.className = 'cda-section-inner';
+          const pIcon = document.createElement('div');
+          pIcon.className = 'cda-role-icon';
+          pIcon.textContent = priceMeta.icon;
+          const pLabel = document.createElement('div');
+          pLabel.className = 'cda-role-label';
+          pLabel.style.color = priceMeta.accent;
+          pLabel.style.borderColor = priceMeta.accent;
+          pLabel.textContent = priceMeta.label;
+          const pText = document.createElement('div');
+          pText.className = 'cda-content-text';
+          pText.setAttribute('aria-hidden', 'true');
+          pText.style.whiteSpace = 'pre-line';
+          pText.textContent = priceText;
+          // TTS: "정가 X원. X% 할인. 판매가 Y원."
+          var priceTTS = priceText.split('\n').map(function(line, idx, arr) {
+            if (idx === arr.length - 1 && arr.length > 1) return '판매가 ' + line;
+            return line;
+          }).join('. ');
+          const pBtn = document.createElement('button');
+          pBtn.className = 'cda-speak-btn';
+          pBtn.style.color = priceMeta.accent;
+          pBtn.style.borderColor = priceMeta.accent + '99';
+          pBtn.innerHTML = '🔊&nbsp; 읽어주기';
+          pBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            speak('가격 섹션입니다. ' + priceTTS);
+          });
+          pInner.appendChild(pIcon);
+          pInner.appendChild(pLabel);
+          pInner.appendChild(pText);
+          pInner.appendChild(pBtn);
+          priceSec.appendChild(pInner);
+          priceSec.style.background = priceMeta.bg;
+
+          // 상품명 섹션 바로 다음에 삽입
+          const titleSec = root.querySelector('[data-role="productTitle"]');
+          if (titleSec && titleSec.nextSibling) {
+            root.insertBefore(priceSec, titleSec.nextSibling);
+          } else {
+            root.appendChild(priceSec);
+          }
+          sections.splice(1, 0, priceSec); // sections 배열에서도 2번째 위치에
+        }
+      }
     }
 
     buildDots(orderedRoles.length > 0 ? orderedRoles : ['productTitle'], root);

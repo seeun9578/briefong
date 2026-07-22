@@ -159,16 +159,10 @@
       .trim();
   }
 
-  // ── 로그인 온보딩 흐름 ─────────────────────────────────────────────────
-  window._loginFlow = window._loginFlow || { active: false, step: 0, id: '', pw: '' };
-
-  function normalizeLoginText(t) {
-    return (t || '').replace(/\s+/g, '').trim();
-  }
-
+  // ── 로그인 버튼 클릭 (로그인 페이지에서만 동작) ──────────────────────────
   function beginLoginFlow() {
-    // 이미 로그인 페이지면 → 로그인 버튼 클릭 (Method 2: 브라우저 저장 비번 활용)
     if (/login\.coupang\.com/.test(window.location.hostname)) {
+      // 로그인 페이지에서 → 버튼 클릭 (브라우저 저장 비밀번호 활용)
       var btns = Array.from(document.querySelectorAll('button, input[type="submit"]'));
       var loginBtn = btns.find(function (b) {
         return /로그인|login/i.test((b.innerText || b.value || '').trim());
@@ -179,64 +173,20 @@
       } else {
         speak('아이디와 비밀번호를 입력한 후 엔터를 눌러주세요.');
       }
-      return;
+    } else {
+      // 다른 페이지에서는 로그인 상태 확인
+      var assist = window.CDACoupangAssist;
+      if (assist && typeof assist.checkLoginStatus === 'function') {
+        assist.checkLoginStatus();
+      } else {
+        speak('로그인 페이지에서 이 명령을 사용하거나, 로그인 여부 라고 말씀해주세요.');
+      }
     }
-    // 로그인 페이지로 이동 (Method 1: 크롬 자동완성 활용)
-    speak('로그인 페이지로 이동합니다. 크롬에 저장된 비밀번호가 있다면 자동으로 채워집니다. 입력 후 스페이스를 누르고 로그인이라고 말씀해주세요.');
-    try { chrome.storage.local.set({ cdaFocusLoginField: true }); } catch(e) {}
-    setTimeout(function () {
-      var ret = encodeURIComponent(window.location.href);
-      window.location.href = 'https://login.coupang.com/login.pang?redirectURL=' + ret;
-    }, 1800);
-  }
-
-  function handleLoginFlow(text) {
-    var t = (text || '').trim();
-    if (!window._loginFlow || !window._loginFlow.active) return;
-    if (window._loginFlow.step === 'askId') {
-      window._loginFlow.id = normalizeLoginText(t);
-      window._loginFlow.step = 'askPw';
-      speak('아이디 확인되었습니다. 비밀번호를 말씀해주세요.');
-      return;
-    }
-    if (window._loginFlow.step === 'askPw') {
-      window._loginFlow.pw = t; // 비밀번호는 공백 유지
-      window._loginFlow.step = 'confirm';
-      speak('로그인 시도합니다. 잠시만요.');
-      try {
-        if (window.CDACoupangAssist && typeof window.CDACoupangAssist.performLogin === 'function') {
-          window.CDACoupangAssist.performLogin(window._loginFlow.id, window._loginFlow.pw);
-          speak('로그인 요청을 보냈습니다. 성공 여부를 확인해주세요.');
-        } else if (window.CDALoginHandler && typeof window.CDALoginHandler.performLogin === 'function') {
-          window.CDALoginHandler.performLogin(window._loginFlow.id, window._loginFlow.pw);
-          speak('로그인 요청을 보냈습니다. 성공 여부를 확인해주세요.');
-        } else {
-          autoFillLogin(window._loginFlow.id, window._loginFlow.pw);
-          speak('아이디와 비밀번호를 입력했습니다. 로그인 버튼을 눌러주세요.');
-        }
-      } catch (e) { speak('로그인 처리 중 오류가 발생했습니다. 수동으로 시도해주세요.'); }
-      window._loginFlow.active = false;
-      return;
-    }
-  }
-
-  function autoFillLogin(id, pw) {
-    try {
-      var idEl = document.querySelector('input[type="text"], input[type="email"], input[id*="id"], input[name*="id"]');
-      var pwEl = document.querySelector('input[type="password"], input[id*="pw"], input[name*="pw"]');
-      if (idEl) { idEl.focus(); idEl.value = id; idEl.dispatchEvent(new Event('input', { bubbles: true })); }
-      if (pwEl) { pwEl.focus(); pwEl.value = pw; pwEl.dispatchEvent(new Event('input', { bubbles: true })); }
-    } catch (e) {}
   }
 
   // ── 명령 처리 ─────────────────────────────────────────────────────────────
   function processCommand(rawText) {
     var text = rawText.trim();
-    // 로그인 온보딩 흐름 우선 처리
-    if (window._loginFlow && window._loginFlow.active) {
-      handleLoginFlow(text);
-      return;
-    }
     // 음성 인식 결과가 "켜 줘"처럼 띄어쓰기를 포함해도 토글 명령으로 처리한다.
     var compactText = text.replace(/\s+/g, '').replace(/[.!?。]/g, '');
     showBadge((_searchMode ? '🔍 ' : '🎙️ ') + '"' + text + '"');
@@ -807,7 +757,7 @@
 
     var _msg;
     if (_isLogin) {
-      _msg = ''; // 로그인 페이지는 아래 별도 처리
+      _msg = '쿠팡 로그인 페이지입니다. 아이디와 비밀번호를 입력한 후 스페이스를 누르고 로그인이라고 말씀해주세요.';
     } else if (_isSearch) {
       _msg =
         '쿠팡 검색 결과 페이지입니다. ' +
@@ -827,25 +777,6 @@
       _msg =
         '쿠팡 페이지입니다. ' +
         '스페이스를 누르고 명령을 말씀해주세요.';
-    }
-
-    // ── 로그인 페이지 도착 시 자동 포커스 ──────────────────────────────
-    if (_isLogin) {
-      try {
-        chrome.storage.local.get(['cdaFocusLoginField'], function (r) {
-          if (!r.cdaFocusLoginField) return;
-          chrome.storage.local.remove('cdaFocusLoginField');
-          setTimeout(function () {
-            var idInput = document.querySelector('input[id*="memberId"], input[id*="id"], input[name*="id"], input[type="text"]');
-            if (idInput) {
-              idInput.focus();
-              speak('로그인 페이지입니다. 아이디 입력란에 포커스했습니다. 크롬 자동완성 또는 키보드로 입력하세요. 입력 후 스페이스를 누르고 로그인이라고 말씀해주세요.');
-            } else {
-              speak('로그인 페이지입니다. 아이디와 비밀번호를 입력한 후, 스페이스를 누르고 로그인이라고 말씀해주세요.');
-            }
-          }, 1500);
-        });
-      } catch(e) {}
     }
 
     setTimeout(function () { speak(_msg); }, 1500);
@@ -872,8 +803,6 @@
     test: {
       processCommand: processCommand,
       beginLoginFlow: beginLoginFlow,
-      handleLoginFlow: handleLoginFlow,
-      normalizeLoginText: normalizeLoginText,
       extractSearchQuery: extractSearchQuery,
     }
   };
