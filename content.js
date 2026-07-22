@@ -208,6 +208,19 @@ document.addEventListener('CDA_VIEW_UNMOUNTED', () => {
   }
 });
 
+// ── 장바구니 페이지 도착 시 자동 읽기 ───────────────────────────────────
+if (/coupang\.com\/(vp\/)?cart/.test(window.location.href)) {
+  chrome.storage.local.get(['cdaAutoReadCart'], function(r) {
+    if (!r.cdaAutoReadCart) return;
+    chrome.storage.local.remove('cdaAutoReadCart');
+    var doRead = function() {
+      if (window.CDACoupangAssist) window.CDACoupangAssist.readCartContents();
+    };
+    if (document.readyState === 'complete') setTimeout(doRead, 2000);
+    else window.addEventListener('load', function() { setTimeout(doRead, 1500); });
+  });
+}
+
 // ── 상품 페이지 도착 시 자동 리뷰 분석 ──────────────────────────────────
 if (window.location.hostname.includes('coupang.com')) {
   chrome.storage.local.get(['cdaAutoReview'], function (r) {
