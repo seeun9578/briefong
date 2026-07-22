@@ -757,6 +757,129 @@
     return bar;
   }
 
+  // ─── 리뷰 카테고리 만족도 추출 (쿠팡 DOM) ───────────────────────────────────
+  function extractReviewCategories() {
+    var cats = [];
+    var selectors = [
+      '.sdp-review__tag-feedback__item',
+      '[class*="tag-feedback"] li',
+      '[class*="tag-feedback"] > *',
+      '[class*="review-keyword"] li',
+      '[class*="review-keyword"] > *',
+    ];
+    for (var s = 0; s < selectors.length; s++) {
+      try {
+        var items = document.querySelectorAll(selectors[s]);
+        if (!items.length) continue;
+        for (var i = 0; i < items.length; i++) {
+          var txt = (items[i].innerText || items[i].textContent || '').trim();
+          var m = txt.match(/^(.+?)[\s\n]+(\d+)%/);
+          if (!m) {
+            var pEl = items[i].querySelector('[class*="percent"], [class*="rate"], em, strong');
+            var lEl = items[i].querySelector('[class*="content"], [class*="label"], span') || items[i];
+            if (pEl && lEl) {
+              var p2 = parseInt((pEl.textContent || '').replace('%', '').trim());
+              var l2 = (lEl.textContent || '').replace(pEl.textContent || '', '').trim();
+              if (p2 && l2) m = [null, l2, p2];
+            }
+          }
+          if (m && m[1] && m[2]) {
+            var label = String(m[1]).trim().replace(/이\s*좋아요$|이\s*아쉬워요$/,'').replace(/이$/, '').trim();
+            var pct = parseInt(m[2]);
+            if (label && pct > 0 && pct <= 100) cats.push({ label: label, pct: pct });
+          }
+        }
+        if (cats.length) break;
+      } catch(e) {}
+    }
+    return cats.slice(0, 6);
+  }
+
+  // ─── 리뷰 섹션 시각 카드 빌드 ───────────────────────────────────────────────
+  function buildRichReviewContent(inner, features, accent) {
+    var feat = features || {};
+    var rating = parseFloat(feat._rating) || 0;
+
+    // 별 시각화
+    if (rating > 0) {
+      var starEl = document.createElement('div');
+      starEl.setAttribute('aria-hidden', 'true');
+      starEl.style.cssText = 'font-size:44px;letter-spacing:3px;margin-bottom:6px;color:#fbbf24;';
+      var full = Math.floor(rating);
+      var half = (rating - full) >= 0.3;
+      starEl.textContent = '★'.repeat(full) + (half ? '⯨' : '') + '☆'.repeat(5 - full - (half ? 1 : 0));
+      inner.appendChild(starEl);
+    }
+
+    // 점수 + 리뷰 수 텍스트
+    var scoreEl = document.createElement('div');
+    scoreEl.className = 'cda-content-text';
+    scoreEl.setAttribute('aria-hidden', 'true');
+    scoreEl.style.cssText = 'white-space:pre-line;';
+    var lines = [];
+    if (feat._rating)      lines.push('5점 만점에 ' + feat._rating + '점');
+    if (feat._reviewCount) lines.push(Number(feat._reviewCount).toLocaleString() + '명 리뷰 작성');
+    scoreEl.textContent = lines.join('\n') || '리뷰 정보 없음';
+    inner.appendChild(scoreEl);
+
+    // 카테고리 만족도 바 (쿠팡 DOM 실시간 추출)
+    var cats = extractReviewCategories();
+    if (cats.length > 0) {
+      var catWrap = document.createElement('div');
+      catWrap.setAttribute('aria-hidden', 'true');
+      catWrap.style.cssText = 'width:100%;max-width:460px;display:flex;flex-direction:column;gap:10px;margin-bottom:24px;';
+      cats.forEach(function (cat) {
+        var row = document.createElement('div');
+        row.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+
+        var hdr = document.createElement('div');
+        hdr.style.cssText = 'display:flex;justify-content:space-between;font-size:16px;font-weight:600;';
+        var lbl = document.createElement('span');
+        lbl.style.color = 'rgba(241,245,249,0.8)';
+        lbl.textContent = cat.label;
+        var pctSpan = document.createElement('span');
+        pctSpan.style.cssText = 'color:' + accent + ';font-weight:800;font-size:18px;';
+        pctSpan.textContent = cat.pct + '%';
+        hdr.appendChild(lbl); hdr.appendChild(pctSpan);
+
+        var barBg = document.createElement('div');
+        barBg.style.cssText = 'height:8px;background:rgba(255,255,255,0.1);border-radius:4px;overflow:hidden;';
+        var barFill = document.createElement('div');
+        barFill.style.cssText = 'height:100%;width:' + cat.pct + '%;background:' + accent + ';border-radius:4px;';
+        barBg.appendChild(barFill);
+
+        row.appendChild(hdr); row.appendChild(barBg);
+        catWrap.appendChild(row);
+      });
+      inner.appendChild(catWrap);
+    }
+  }
+
+  // ─── 상품 이미지 찾기 ─────────────────────────────────────────────────────
+  function findProductImage() {
+    var selectors = [
+      '.prod-image__detail img',
+      '.thumb-area img',
+      '.prod-img img',
+      '[class*="product-image"] img',
+      'img[class*="prod-img"]',
+      '.main-image img',
+      '[class*="main-img"] img',
+      '.detail-main-image img',
+    ];
+    for (var i = 0; i < selectors.length; i++) {
+      try {
+        var el = document.querySelector(selectors[i]);
+        if (el && el.src && !el.src.startsWith('data:') &&
+            !el.src.includes('icon') && !el.src.includes('logo') &&
+            (el.naturalWidth > 50 || el.width > 50)) {
+          return el;
+        }
+      } catch(e) {}
+    }
+    return null;
+  }
+
   // ─── 섹션 빌드 ────────────────────────────────────────────────────────────
   function buildSection(role, meta, roleId, cdaNodeId, score, originalNode, idx, total, features) {
     const section = document.createElement('section');
@@ -815,6 +938,9 @@
       });
       wrap.appendChild(cloneVisible);
       inner.appendChild(wrap);
+    } else if (role === 'review') {
+      // 리뷰 섹션: 별점 시각화 + 카테고리 만족도 바
+      buildRichReviewContent(inner, features, meta.accent);
     } else {
       // 텍스트 역할: 역할별 정제된 텍스트 표시
       const rawText = extractSectionDisplayText(role, originalNode, features) || '내용을 불러오는 중...';
@@ -874,6 +1000,34 @@
         }
       });
       inner.appendChild(reviewAiBtn);
+    }
+
+    // ── 상품 이미지 (productTitle 섹션) ─────────────────
+    if (role === 'productTitle') {
+      const prodImg = findProductImage();
+      if (prodImg) {
+        const imgWrap = document.createElement('div');
+        imgWrap.style.cssText =
+          'position:relative;overflow:hidden;border-radius:16px;' +
+          'max-width:380px;width:100%;margin-bottom:20px;cursor:zoom-in;';
+        const imgEl = document.createElement('img');
+        imgEl.src = prodImg.src;
+        imgEl.alt = prodImg.alt || '상품 이미지';
+        imgEl.style.cssText = 'width:100%;height:auto;display:block;transition:transform 0.35s ease;';
+        imgWrap.addEventListener('mousemove', function (ev) {
+          const r = imgWrap.getBoundingClientRect();
+          const x = ((ev.clientX - r.left) / r.width * 100).toFixed(1);
+          const y = ((ev.clientY - r.top) / r.height * 100).toFixed(1);
+          imgEl.style.transformOrigin = x + '% ' + y + '%';
+          imgEl.style.transform = 'scale(2.5)';
+        });
+        imgWrap.addEventListener('mouseleave', function () {
+          imgEl.style.transform = 'scale(1)';
+          imgEl.style.transformOrigin = 'center center';
+        });
+        imgWrap.appendChild(imgEl);
+        inner.insertBefore(imgWrap, speakBtn);
+      }
     }
 
     // ── 배송 섹션 전용: 로켓배송 강조 뱃지 ──────────────
@@ -1159,8 +1313,8 @@
         _lastSpokenRole = role;
         setActiveDot(role === 'summary' ? (root._sections[1] && root._sections[1].getAttribute('data-role')) || role : role);
 
-        // 요약 섹션이 있으면 요약 TTS, 없으면 기존 방식
-        if (role === 'summary' && first._cdaSummaryTTS) {
+        // 첫 섹션에 TTS가 있으면 우선 사용 (상품 요약 또는 검색 결과 안내)
+        if (first._cdaSummaryTTS) {
           speak(first._cdaSummaryTTS);
         } else {
           const meta    = ROLE_META[role];
@@ -1370,6 +1524,17 @@
       dotsWrap.appendChild(dot);
     });
     document.body.appendChild(dotsWrap);
+
+    // 검색 결과 안내 TTS — mountAccessibilityView 3000ms 타이머가 사용
+    if (sections.length > 0 && total > 0) {
+      var ttsItems = results.slice(0, 3).map(function (r2, j) {
+        return (j + 1) + '번 ' + r2.title + (r2.price ? ', ' + r2.price : '');
+      }).join('. ');
+      sections[0]._cdaSummaryTTS =
+        '검색 결과 ' + total + '개를 접근성 뷰로 보여드립니다. ' +
+        ttsItems + '. ' +
+        '스크롤하여 각 상품을 탐색하거나, 스페이스를 누르고 첫번째, 두번째 라고 말씀해주세요.';
+    }
 
     root._sections = sections;
 

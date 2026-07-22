@@ -380,6 +380,34 @@
     );
   }
 
+  // ── 카테고리별 만족도 추출 ────────────────────────────────────────────────────
+  function extractCategoryStats() {
+    var cats = [];
+    var selectors = [
+      '.sdp-review__tag-feedback__item',
+      '[class*="tag-feedback"] li',
+      '[class*="tag-feedback"] > *',
+      '[class*="review-keyword"] li',
+    ];
+    for (var s = 0; s < selectors.length; s++) {
+      try {
+        var items = document.querySelectorAll(selectors[s]);
+        if (!items.length) continue;
+        for (var i = 0; i < items.length; i++) {
+          var txt = (items[i].innerText || items[i].textContent || '').trim();
+          var m = txt.match(/^(.+?)[\s\n]+(\d+)%/);
+          if (m && m[1] && m[2]) {
+            var label = String(m[1]).trim().replace(/이\s*좋아요$|이\s*아쉬워요$/,'').replace(/이$/,'').trim();
+            var pct = parseInt(m[2]);
+            if (label && pct > 0 && pct <= 100) cats.push(label + ' ' + pct + '퍼센트');
+          }
+        }
+        if (cats.length) break;
+      } catch(e) {}
+    }
+    return cats;
+  }
+
   // ── 메인 함수 ─────────────────────────────────────────────────────────────────
   function analyzeAndSpeak() {
     // 별점/리뷰 수 즉시 추출 후 먼저 읽기
@@ -389,10 +417,15 @@
 
     var instant = '';
     if (rating) instant += '5점 만점에 ' + rating + '점';
-    if (count)  instant += (instant ? ', ' : '') + '리뷰 ' + count + '개';
+    if (count)  instant += (instant ? '. ' : '') + '총 리뷰 ' + count + '개';
 
-    if (instant) {
-      speak(instant + '입니다. 리뷰 내용을 불러오는 중입니다. 잠시만 기다려주세요.');
+    // 카테고리별 만족도 (디자인, 착용감, 음질 등 %)
+    var catStats = extractCategoryStats();
+    var catMsg = catStats.length > 0 ? '항목별 만족도입니다. ' + catStats.join('. ') + '.' : '';
+
+    var firstMsg = instant + (catMsg ? (instant ? ' ' : '') + catMsg : '');
+    if (firstMsg) {
+      speak(firstMsg + ' 리뷰 내용을 불러오는 중입니다. 잠시만 기다려주세요.');
     } else {
       speak('별점 정보를 찾지 못했습니다. 리뷰를 불러오는 중입니다. 잠시만 기다려주세요.');
     }
@@ -401,7 +434,7 @@
     scrollAndExtract(function(reviews) {
       if (reviews.length === 0) {
         if (instant) {
-          speak(instant + '입니다. 리뷰 텍스트는 불러오지 못했습니다. 상품평 탭을 직접 클릭한 후 다시 시도해주세요.');
+          speak(instant + (catMsg ? ' ' + catMsg : '') + ' 리뷰 텍스트는 불러오지 못했습니다. 상품평 탭을 직접 클릭한 후 다시 시도해주세요.');
         } else {
           speak('리뷰를 찾지 못했습니다. 상품 상세 페이지의 상품평 탭에서 실행해주세요.');
         }
@@ -420,9 +453,10 @@
   }
 
   window.CDAReviewAnalyzer = {
-    extractRatingInfo:   extractRatingInfo,
-    extractReviewTexts:  extractReviewTexts,
-    analyzeAndSpeak:     analyzeAndSpeak,
+    extractRatingInfo:    extractRatingInfo,
+    extractReviewTexts:   extractReviewTexts,
+    extractCategoryStats: extractCategoryStats,
+    analyzeAndSpeak:      analyzeAndSpeak,
   };
 
   console.log('[CDA][reviewAnalyzer] v4 — JSON-LD 우선 + DOM 워크 + 상위 5개 AI 분석');

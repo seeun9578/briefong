@@ -167,8 +167,27 @@
   }
 
   function beginLoginFlow() {
-    window._loginFlow = { active: true, step: 'askId', id: '', pw: '' };
-    speak('로그인이 필요합니다. 아이디를 말씀해주세요.');
+    // 이미 로그인 페이지면 → 로그인 버튼 클릭 (Method 2: 브라우저 저장 비번 활용)
+    if (/login\.coupang\.com/.test(window.location.hostname)) {
+      var btns = Array.from(document.querySelectorAll('button, input[type="submit"]'));
+      var loginBtn = btns.find(function (b) {
+        return /로그인|login/i.test((b.innerText || b.value || '').trim());
+      });
+      if (loginBtn) {
+        speak('로그인 버튼을 클릭합니다.');
+        setTimeout(function () { loginBtn.click(); }, 500);
+      } else {
+        speak('아이디와 비밀번호를 입력한 후 엔터를 눌러주세요.');
+      }
+      return;
+    }
+    // 로그인 페이지로 이동 (Method 1: 크롬 자동완성 활용)
+    speak('로그인 페이지로 이동합니다. 크롬에 저장된 비밀번호가 있다면 자동으로 채워집니다. 입력 후 스페이스를 누르고 로그인이라고 말씀해주세요.');
+    try { chrome.storage.local.set({ cdaFocusLoginField: true }); } catch(e) {}
+    setTimeout(function () {
+      var ret = encodeURIComponent(window.location.href);
+      window.location.href = 'https://login.coupang.com/login.pang?redirectURL=' + ret;
+    }, 1800);
   }
 
   function handleLoginFlow(text) {
@@ -699,8 +718,8 @@
   function startListening(searchMode) {
     if (isListening) return;
     _searchMode = !!searchMode;
-    // 페이지 진입 안내 음성이 마이크에 다시 입력되는 것을 막는다.
-    speechSynthesis.cancel();
+    // 검색 모드(onend 콜백)일 땐 TTS가 이미 끝났으므로 취소 불필요
+    if (!searchMode) speechSynthesis.cancel();
     recognition = new SpeechRecognition();
     recognition.lang = 'ko-KR';
     recognition.interimResults = false;
@@ -738,9 +757,12 @@
 
     e.preventDefault();
     if (e.shiftKey) {
-      // 검색 모드
-      speak('검색어를 말씀해주세요.');
-      setTimeout(function () { startListening(true); }, 700);
+      // 검색 모드 — speak() 완료 후 마이크 시작 (onend로 TTS 끊김 방지)
+      var _su = new SpeechSynthesisUtterance('검색어를 말씀해주세요.');
+      _su.lang = 'ko-KR'; _su.rate = 1.05;
+      _su.onend = function () { startListening(true); };
+      speechSynthesis.cancel();
+      speechSynthesis.speak(_su);
     } else {
       // 명령 모드
       startListening(false);
@@ -777,13 +799,16 @@
 
   // ── 쿠팡 모든 페이지 진입 안내 메시지 ──────────────────────────────────
   if (window.location.hostname.includes('coupang.com')) {
-    var _href = window.location.href;
+    var _href    = window.location.href;
+    var _isLogin   = window.location.hostname.includes('login.coupang.com');
     var _isSearch  = /\/(np\/search|np\/categories|np\/campaigns)/.test(_href);
     var _isProduct = /\/(vp\/products|np\/viewer\/products)/.test(_href);
     var _isHome    = /coupang\.com\/?(\?.*)?$/.test(_href.split('?')[0]);
 
     var _msg;
-    if (_isSearch) {
+    if (_isLogin) {
+      _msg = ''; // 로그인 페이지는 아래 별도 처리
+    } else if (_isSearch) {
       _msg =
         '쿠팡 검색 결과 페이지입니다. ' +
         '스페이스를 누르고 첫번째, 두번째 라고 말하면 해당 상품으로 이동합니다. ' +
@@ -802,6 +827,25 @@
       _msg =
         '쿠팡 페이지입니다. ' +
         '스페이스를 누르고 명령을 말씀해주세요.';
+    }
+
+    // ── 로그인 페이지 도착 시 자동 포커스 ──────────────────────────────
+    if (_isLogin) {
+      try {
+        chrome.storage.local.get(['cdaFocusLoginField'], function (r) {
+          if (!r.cdaFocusLoginField) return;
+          chrome.storage.local.remove('cdaFocusLoginField');
+          setTimeout(function () {
+            var idInput = document.querySelector('input[id*="memberId"], input[id*="id"], input[name*="id"], input[type="text"]');
+            if (idInput) {
+              idInput.focus();
+              speak('로그인 페이지입니다. 아이디 입력란에 포커스했습니다. 크롬 자동완성 또는 키보드로 입력하세요. 입력 후 스페이스를 누르고 로그인이라고 말씀해주세요.');
+            } else {
+              speak('로그인 페이지입니다. 아이디와 비밀번호를 입력한 후, 스페이스를 누르고 로그인이라고 말씀해주세요.');
+            }
+          }, 1500);
+        });
+      } catch(e) {}
     }
 
     setTimeout(function () { speak(_msg); }, 1500);
