@@ -211,31 +211,49 @@
 
     // 배송 정보 영역 전체 텍스트 추출
     var deliveryEl = findFirst(DELIVERY_SELECTORS);
-    if (deliveryEl) {
-      var text = (deliveryEl.innerText || '').trim();
+    var rawText = deliveryEl ? (deliveryEl.innerText || deliveryEl.textContent || '').trim() : '';
+    rawText = rawText.replace(/\s+/g, ' ');
 
-      // 줄바꿈 기준으로 의미 있는 줄만 추출
-      var lines = text.split('\n')
-        .map(function (l) { return l.trim(); })
-        .filter(function (l) { return l.length > 1 && l.length < 60; });
-
-      lines.forEach(function (line) {
-        if (!parts.some(function (p) { return p.includes(line); })) {
-          parts.push(line);
-        }
-      });
+    // 먼저 배송비 정보를 찾는다
+    var feeMatch = rawText.match(/(배송비\s*[:：]?\s*[\d,]+원|배송비\s*free|무료배송|무료 배송)/i);
+    if (feeMatch) {
+      var feeText = feeMatch[0].replace(/:\s*/g, ' ').replace(/\s+/g, ' ').trim();
+      if (/무료배송|무료 배송/i.test(feeText)) {
+        parts.push('무료배송 상품입니다');
+      } else {
+        parts.push(feeText);
+      }
     }
 
-    // 배송비 별도 확인
-    var freeShipping = document.querySelector('[class*="free-shipping"], [class*="freeShipping"]');
-    if (freeShipping) {
-      parts.unshift('무료배송 상품입니다');
+    // 도착 예정일 / 배송 예상 시간
+    var arrivalMatch = rawText.match(/(?:오늘|내일|익일|모레|[0-9]{1,2}월\s*[0-9]{1,2}일|[0-9]{1,2}일(?:\s*도착)?|[0-9]{1,2}\.\s*[0-9]{1,2}일)(?:\s*도착)?/i);
+    if (arrivalMatch) {
+      var arrivalText = arrivalMatch[0].replace(/\s+/g, ' ').trim();
+      if (!/배송비|무료배송|로켓배송/i.test(arrivalText)) {
+        parts.push(arrivalText + ' 도착 예정입니다');
+      }
+    }
+
+    // 로켓배송만 있으면 최소한 안내
+    if (parts.length === 0 && rocketEl) {
+      parts.push('로켓배송 상품입니다. 빠른 도착이 예상됩니다.');
+    }
+
+    // 마지막으로 배송 정보 범용 텍스트에서 의미있는 문장 추출
+    if (parts.length === 0 && rawText) {
+      var candidates = rawText.split(/[\.\n]/).map(function (line) { return line.trim(); })
+        .filter(function (line) {
+          return line && !/교환|반품|환불|A\/S|AS|교환 반품|반품 교환|배송 안내/i.test(line);
+        });
+      if (candidates.length) {
+        parts.push(candidates[0]);
+      }
     }
 
     if (parts.length === 0) {
       speak('배송 정보를 찾지 못했습니다. 상품 페이지를 확인해주세요.');
     } else {
-      speak(parts.slice(0, 4).join('. '));
+      speak(parts.slice(0, 3).join('. '));
     }
   }
 

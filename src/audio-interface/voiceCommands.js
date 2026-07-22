@@ -40,10 +40,8 @@
     { keys: ['검색해줘', '검색해', '찾아줘', '찾아봐', '검색하고싶어', '찾고싶어'], action: 'SEARCH_QUERY' },
 
     // ── 검색 결과 탐색 ──────────────────────────────────────────────────
-    { keys: ['결과 알려줘', '뭐 나왔어', '검색 결과', '목록 읽어줘', '다 읽어줘'], action: 'READ_RESULTS' },
     { keys: ['가격순', '가격 낮은', '싼 거', '저렴한 거', '저렴한 순', '낮은 가격'], action: 'SORT_PRICE'   },
-    { keys: ['별점순', '별점 높은', '평점 높은', '인기순', '좋은 거', '잘 팔리는'], action: 'SORT_RATING'  },
-    { keys: ['비교해줘', '다 비교', '전체 비교', '어떤 게 좋아', '뭐가 나아', '추천해줘', '뭐 살까'], action: 'BATCH_REVIEW' },
+    { keys: ['리뷰순', '별점순', '평점순', '리뷰순 정렬', '비교해줘', '별점 높은', '평점 높은'], action: 'SORT_RATING'  },
     { keys: ['첫 번째', '1번', '일 번', '첫번째', '일번', '1번째', '일번째'], action: 'GO_1' },
     { keys: ['두 번째', '2번', '이 번', '두번째', '2번째', '두번째'],         action: 'GO_2' },
     { keys: ['세 번째', '3번', '삼 번', '세번째', '삼번', '3번째'],           action: 'GO_3' },
@@ -68,9 +66,8 @@
     { keys: ['고대비', '고대비 켜줘', '흑백 모드', '고대비 모드'], action: 'HIGH_CONTRAST'},
 
     // ── 구매 / 장바구니 ─────────────────────────────────────────────────
-    { keys: ['장바구니 담아', '장바구니에 담아', '담아줘', '카트 담아',
-             '장바구니', '카트에', '담아'],                                 action: 'ADD_TO_CART'   },
     { keys: ['장바구니 확인', '장바구니 보여줘', '카트 확인', '카트 보여줘'], action: 'READ_CART' },
+    { keys: ['장바구니 담아', '장바구니에 담아', '담아줘', '카트 담아'], action: 'ADD_TO_CART'   },
     { keys: ['바로 구매', '구매하기', '결제해줘', '결제하기', '결제',
              '지금 사', '살게', '사줘', '구매할게', '사고 싶어', '이거 살게'], action: 'BUY_NOW'       },
 
@@ -112,7 +109,6 @@
 
     // ── 도움말 ─────────────────────────────────────────────────────────
     { keys: ['도움말', '도움', '명령어', '뭐뭐 돼', '어떻게 써', '사용법'], action: 'HELP' },
-    { keys: ['로그인', '로그인해줘', '로그인해 주세요'], action: 'BEGIN_LOGIN' },
     { keys: ['로그인 상태', '로그인 여부', '로그인 돼있어', '로그인 돼?'], action: 'CHECK_LOGIN' },
   ];
 
@@ -158,65 +154,9 @@
       .trim();
   }
 
-  // ── 로그인 온보딩 흐름 ─────────────────────────────────────────────────
-  window._loginFlow = window._loginFlow || { active: false, step: 0, id: '', pw: '' };
-
-  function normalizeLoginText(t) {
-    return (t || '').replace(/\s+/g, '').trim();
-  }
-
-  function beginLoginFlow() {
-    window._loginFlow = { active: true, step: 'askId', id: '', pw: '' };
-    speak('로그인이 필요합니다. 아이디를 말씀해주세요.');
-  }
-
-  function handleLoginFlow(text) {
-    var t = (text || '').trim();
-    if (!window._loginFlow || !window._loginFlow.active) return;
-    if (window._loginFlow.step === 'askId') {
-      window._loginFlow.id = normalizeLoginText(t);
-      window._loginFlow.step = 'askPw';
-      speak('아이디 확인되었습니다. 비밀번호를 말씀해주세요.');
-      return;
-    }
-    if (window._loginFlow.step === 'askPw') {
-      window._loginFlow.pw = t; // 비밀번호는 공백 유지
-      window._loginFlow.step = 'confirm';
-      speak('로그인 시도합니다. 잠시만요.');
-      try {
-        if (window.CDACoupangAssist && typeof window.CDACoupangAssist.performLogin === 'function') {
-          window.CDACoupangAssist.performLogin(window._loginFlow.id, window._loginFlow.pw);
-          speak('로그인 요청을 보냈습니다. 성공 여부를 확인해주세요.');
-        } else if (window.CDALoginHandler && typeof window.CDALoginHandler.performLogin === 'function') {
-          window.CDALoginHandler.performLogin(window._loginFlow.id, window._loginFlow.pw);
-          speak('로그인 요청을 보냈습니다. 성공 여부를 확인해주세요.');
-        } else {
-          autoFillLogin(window._loginFlow.id, window._loginFlow.pw);
-          speak('아이디와 비밀번호를 입력했습니다. 로그인 버튼을 눌러주세요.');
-        }
-      } catch (e) { speak('로그인 처리 중 오류가 발생했습니다. 수동으로 시도해주세요.'); }
-      window._loginFlow.active = false;
-      return;
-    }
-  }
-
-  function autoFillLogin(id, pw) {
-    try {
-      var idEl = document.querySelector('input[type="text"], input[type="email"], input[id*="id"], input[name*="id"]');
-      var pwEl = document.querySelector('input[type="password"], input[id*="pw"], input[name*="pw"]');
-      if (idEl) { idEl.focus(); idEl.value = id; idEl.dispatchEvent(new Event('input', { bubbles: true })); }
-      if (pwEl) { pwEl.focus(); pwEl.value = pw; pwEl.dispatchEvent(new Event('input', { bubbles: true })); }
-    } catch (e) {}
-  }
-
   // ── 명령 처리 ─────────────────────────────────────────────────────────────
   function processCommand(rawText) {
     var text = rawText.trim();
-    // 로그인 온보딩 흐름 우선 처리
-    if (window._loginFlow && window._loginFlow.active) {
-      handleLoginFlow(text);
-      return;
-    }
     // 음성 인식 결과가 "켜 줘"처럼 띄어쓰기를 포함해도 토글 명령으로 처리한다.
     var compactText = text.replace(/\s+/g, '').replace(/[.!?。]/g, '');
     showBadge((_searchMode ? '🔍 ' : '🎙️ ') + '"' + text + '"');
@@ -246,7 +186,9 @@
     for (var i = 0; i < COMMANDS.length; i++) {
       if (action) break;
       for (var j = 0; j < COMMANDS[i].keys.length; j++) {
-        if (text.includes(COMMANDS[i].keys[j])) { action = COMMANDS[i].action; break; }
+        var key = COMMANDS[i].keys[j];
+        var compactKey = key.replace(/\s+/g, '');
+        if (text.includes(key) || compactText.includes(compactKey)) { action = COMMANDS[i].action; break; }
       }
       if (action) break;
     }
@@ -264,17 +206,8 @@
     }
 
     // ── 검색 결과 탐색 ──
-    if (action === 'READ_RESULTS') { if (window.CDASearchAssist) window.CDASearchAssist.readResults();   return; }
     if (action === 'SORT_PRICE')   { if (window.CDASearchAssist) window.CDASearchAssist.sortByPrice();   return; }
     if (action === 'SORT_RATING')  { if (window.CDASearchAssist) window.CDASearchAssist.sortByRating();  return; }
-    if (action === 'BATCH_REVIEW') {
-      if (window.CDAProductCompare) {
-        window.CDAProductCompare.compareCurrentResults(true); // AI 비교
-      } else if (window.CDASearchAssist) {
-        window.CDASearchAssist.analyzeTop5();
-      }
-      return;
-    }
     if (action === 'GO_1') { if (window.CDASearchAssist) window.CDASearchAssist.navigateTo(1); return; }
     if (action === 'GO_2') { if (window.CDASearchAssist) window.CDASearchAssist.navigateTo(2); return; }
     if (action === 'GO_3') { if (window.CDASearchAssist) window.CDASearchAssist.navigateTo(3); return; }
@@ -297,7 +230,7 @@
     if (text.includes('다음 상품') || text.includes('다음으로') || text.includes('앞으로')) {
       navigateRelative(1); return;
     }
-    if (text.includes('목록으로') || text.includes('검색 결과로') || text.includes('목록 돌아가')) {
+    if (text.includes('목록으로') || text.includes('검색 결과로') || text.includes('목록 돌아가') || compactText.includes('목록으로') || compactText.includes('검색결과로') || compactText.includes('목록돌아가')) {
       chrome.storage.local.get(['cdaSearchResults'], function(r) {
         if (r.cdaSearchResults && window.history.length > 1) { window.history.back(); }
         else speak('검색 결과 페이지로 이동하려면 브라우저 뒤로가기를 사용하세요.');
@@ -399,12 +332,27 @@
         if (t) return (t.innerText || t.textContent || '').trim();
       }
       if (role === 'price') {
-        var p = document.querySelector('[class*="total-price"], [class*="prod-price"], [class*="product-price"], [class*="price"]');
-        if (p) return (p.innerText || p.textContent || '').trim();
+        var p = document.querySelector('.prod-price-amount, .total-price, [class*="sale-price"], [class*="price-value"], .prod-price, .price, .pdp-price');
+        if (p) {
+          var txt = (p.innerText || p.textContent || '').replace(/\s+/g, ' ').trim();
+          var match = txt.match(/([\d,]+원)/);
+          return match ? match[1] : txt;
+        }
+        var m = (document.body.innerText || '').match(/([\d,]+원)/);
+        if (m) return m[1];
       }
       if (role === 'delivery') {
-        var d = document.querySelector('[class*="delivery"] , [class*="shipping"], .prod-delivery-info');
-        if (d) return (d.innerText || d.textContent || '').trim();
+        var d = document.querySelector('.prod-delivery-info, .delivery-info, .delivery-date, [class*="delivery"], [class*="shipping"]');
+        if (d) {
+          var text = (d.innerText || d.textContent || '').trim().replace(/\s+/g, ' ');
+          var lines = text.split(/\.|\n/).map(function (line) { return line.trim(); }).filter(function (line) {
+            return line && !/교환|반품|환불|A\/S|AS|교환 반품|반품 교환|배송 안내/.test(line);
+          });
+          for (var i = 0; i < lines.length; i++) {
+            if (/무료배송|로켓배송|도착|오늘|내일|월|일|배송비/.test(lines[i])) { return lines[i]; }
+          }
+          return lines[0] || text;
+        }
       }
       if (role === 'review') {
         var r = document.querySelector('[class*="review"], [class*="rating"], .review');
@@ -491,10 +439,6 @@
         try { chrome.storage.local.set({ cdaHighContrast: on }); } catch(e) {}
         break;
 
-      case 'BEGIN_LOGIN':
-        beginLoginFlow();
-        break;
-
       // ── 상품 페이지 포커스 (오버레이 우선 → 직접 DOM 추출 폴백) ──
       case 'FOCUS_TITLE':
         if (document.getElementById('cda-root')) { jumpToRole('productTitle'); }
@@ -509,14 +453,14 @@
         if (document.getElementById('cda-root')) { jumpToRole('price'); }
         else if (handler) { handler.focusTargetByType('price'); }
         else {
-          var priceEl = document.querySelector('.prod-price-amount, .total-price, [class*="sale-price"], [class*="price-value"]');
-          if (priceEl) {
-            var pTxt = (priceEl.innerText || '').replace(/\s+/g, ' ').trim();
-            speak('가격: ' + pTxt.slice(0, 40));
-          } else {
+          var priceEl = document.querySelector('.prod-price-amount, .total-price, [class*="sale-price"], [class*="price-value"], .prod-price, .price, .pdp-price');
+          var priceText = '';
+          if (priceEl) { priceText = (priceEl.innerText || priceEl.textContent || '').replace(/\s+/g, ' ').trim(); }
+          if (!priceText) {
             var m = (document.body.innerText || '').match(/([\d,]+원)/);
-            speak(m ? '가격: ' + m[1] : '가격 정보를 찾지 못했습니다.');
+            priceText = m ? m[1] : '';
           }
+          speak(priceText ? '가격: ' + priceText : '가격 정보를 찾지 못했습니다.');
         }
         break;
 
@@ -549,8 +493,7 @@
         break;
 
       case 'DELIVERY_INFO':
-        if (document.getElementById('cda-root')) { jumpToRole('delivery'); }
-        else if (assist) { assist.readDelivery(); }
+        if (assist && typeof assist.readDelivery === 'function') { assist.readDelivery(); }
         else {
           var delivEl = document.querySelector('[class*="delivery"], [class*="shipping"], [class*="rocket"]');
           if (delivEl) {
@@ -826,11 +769,8 @@
     stop: stopListening,
     test: {
       processCommand: processCommand,
-      beginLoginFlow: beginLoginFlow,
-      handleLoginFlow: handleLoginFlow,
-      normalizeLoginText: normalizeLoginText,
       extractSearchQuery: extractSearchQuery,
     }
   };
-  console.log('[CDA][voiceCommands] v2 로드 — 검색/결과 탐색/리뷰 비교 지원');
+  console.log('[CDA][voiceCommands] v2 로드 — 검색/결과 탐색/리뷰 정렬 지원');
 })();
