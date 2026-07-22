@@ -385,6 +385,7 @@
     };
 
     utterance.onerror = function (event) {
+      if (event.error === 'interrupted') return; // cancel()로 인한 정상 중단
       console.warn("[CDA][pageBriefing] 브리핑 음성 출력 오류:", event.error);
     };
 

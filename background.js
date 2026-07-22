@@ -16,7 +16,8 @@ if (CDA_API_KEY && CDA_API_KEY !== 'YOUR_API_KEY_HERE') {
 // content script가 Alt+Z를 직접 처리하도록 상태를 공유한다.
 function syncToggleShortcutState() {
   chrome.commands.getAll(function (commands) {
-    var toggleCommand = commands.find(function (item) { return item.name === 'toggle-cda'; });
+    var cmds = commands || [];
+    var toggleCommand = cmds.find(function (item) { return item.name === 'toggle-cda'; });
     chrome.storage.local.set({
       cdaUseAltZContentFallback: !toggleCommand || !toggleCommand.shortcut,
     });
@@ -67,13 +68,14 @@ chrome.omnibox.onInputEntered.addListener(function (text, disposition) {
 // 키보드 단축키 처리
 chrome.commands.onCommand.addListener(function (command, tab) {
   if (command === 'toggle-cda') {
+    var noop = function () { void chrome.runtime.lastError; };
     if (tab && tab.id) {
-      chrome.tabs.sendMessage(tab.id, { action: 'TOGGLE_VIEW', mode: 'product' });
+      chrome.tabs.sendMessage(tab.id, { action: 'TOGGLE_VIEW', mode: 'product' }, noop);
       return;
     }
     chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
-      if (tabs[0]) {
-        chrome.tabs.sendMessage(tabs[0].id, { action: 'TOGGLE_VIEW', mode: 'product' });
+      if (tabs && tabs[0]) {
+        chrome.tabs.sendMessage(tabs[0].id, { action: 'TOGGLE_VIEW', mode: 'product' }, noop);
       }
     });
   }
