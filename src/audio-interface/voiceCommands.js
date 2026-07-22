@@ -70,6 +70,7 @@
     // ── 구매 / 장바구니 ─────────────────────────────────────────────────
     { keys: ['장바구니 담아', '장바구니에 담아', '담아줘', '카트 담아',
              '장바구니', '카트에', '담아'],                                 action: 'ADD_TO_CART'   },
+    { keys: ['장바구니 확인', '장바구니 보여줘', '카트 확인', '카트 보여줘'], action: 'READ_CART' },
     { keys: ['바로 구매', '구매하기', '결제해줘', '결제하기', '결제',
              '지금 사', '살게', '사줘', '구매할게', '사고 싶어', '이거 살게'], action: 'BUY_NOW'       },
 
@@ -112,6 +113,7 @@
     // ── 도움말 ─────────────────────────────────────────────────────────
     { keys: ['도움말', '도움', '명령어', '뭐뭐 돼', '어떻게 써', '사용법'], action: 'HELP' },
     { keys: ['로그인', '로그인해줘', '로그인해 주세요'], action: 'BEGIN_LOGIN' },
+    { keys: ['로그인 상태', '로그인 여부', '로그인 돼있어', '로그인 돼?'], action: 'CHECK_LOGIN' },
   ];
 
   // ── 뱃지 ─────────────────────────────────────────────────────────────────
@@ -569,9 +571,19 @@
         else { speak('장바구니 모듈이 없습니다.'); }
         break;
 
+      case 'READ_CART':
+        if (assist && typeof assist.readCartContents === 'function') { assist.readCartContents(); }
+        else { speak('장바구니 정보를 읽을 수 없습니다.'); }
+        break;
+
       case 'BUY_NOW':
         if (assist && typeof assist.buyNow === 'function') { assist.buyNow(); }
         else { speak('바로 구매 모듈이 없습니다.'); }
+        break;
+
+      case 'CHECK_LOGIN':
+        if (assist && typeof assist.checkLoginStatus === 'function') { assist.checkLoginStatus(); }
+        else { speak('로그인 상태를 확인할 수 없습니다.'); }
         break;
 
       case 'TOGGLE_OFF':
@@ -596,6 +608,10 @@
       var r2 = results[next];
       chrome.storage.local.set({ cdaCurrentProductIndex: next });
       speak((next + 1) + '번 ' + r2.title + '으로 이동합니다.');
+      try {
+        // 저장해 두었다가 뒤로가기로 복귀했을 때 재실행하도록 설정
+        sessionStorage.setItem('cdaPendingResume', JSON.stringify({ type: 'navigateTo', index: next }));
+      } catch (e) {}
       setTimeout(function () { window.location.href = r2.url; }, 900);
     });
   }
@@ -790,6 +806,31 @@
     setTimeout(function () { speak(_msg); }, 1500);
   }
 
-  window.CDAVoiceCommands = { start: startListening, stop: stopListening };
+  // 뒤로가기 후 복구: 이전에 저장한 내비게이션 명령이 있으면 검색 결과 페이지에서 재실행
+  try {
+    var pending = sessionStorage.getItem('cdaPendingResume');
+    if (pending) {
+      var p = JSON.parse(pending);
+      if (p && p.type === 'navigateTo' && window.CDASearchAssist && window.CDASearchAssist.isSearchPage && window.CDASearchAssist.isSearchPage()) {
+        // 약간 지연 후 실행해서 페이지 렌더링이 끝나게 함
+        setTimeout(function(){
+          try { window.CDASearchAssist.navigateTo(p.index + 1); } catch(e){}
+        }, 900);
+        try { sessionStorage.removeItem('cdaPendingResume'); } catch(e){}
+      }
+    }
+  } catch (e) {}
+
+  window.CDAVoiceCommands = {
+    start: startListening,
+    stop: stopListening,
+    test: {
+      processCommand: processCommand,
+      beginLoginFlow: beginLoginFlow,
+      handleLoginFlow: handleLoginFlow,
+      normalizeLoginText: normalizeLoginText,
+      extractSearchQuery: extractSearchQuery,
+    }
+  };
   console.log('[CDA][voiceCommands] v2 로드 — 검색/결과 탐색/리뷰 비교 지원');
 })();

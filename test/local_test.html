@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <title>CDA Local Test Page</title>
+  <style>
+    body{font-family:Arial,Helvetica,sans-serif;padding:20px}
+    button{margin:6px 0;padding:8px 12px}
+    pre{background:#f4f4f4;padding:10px}
+  </style>
+</head>
+<body>
+  <h1>CDA Local Test Page</h1>
+  <p>This page provides mock helpers so you can test voice command functions via the console or buttons.</p>
+  <div>
+    <button id="cmd-login-status">테스트: 로그인 상태 확인</button>
+    <button id="cmd-read-cart">테스트: 장바구니 읽기</button>
+    <button id="cmd-navigate-2">테스트: 검색 결과에서 2번 이동(내비게이션 저장)</button>
+  </div>
+  <hr/>
+  <h3>Console Output</h3>
+  <pre id="out">Ready.</pre>
+
+  <script>
+    // Mock helpers so voiceCommands can call them when testing locally
+    window.CDASearchAssist = window.CDASearchAssist || {
+      isSearchPage: function(){ return true; },
+      navigateTo: function(n){ document.getElementById('out').textContent += '\nCDASearchAssist.navigateTo(' + n + ') called'; console.log('navigateTo', n); },
+      voiceSearch: function(q){ document.getElementById('out').textContent += '\nvoiceSearch: ' + q; }
+    };
+
+    window.CDACoupangAssist = window.CDACoupangAssist || {
+      readCartContents: function(){ document.getElementById('out').textContent += '\nCDACoupangAssist.readCartContents called (mock)'; console.log('readCartContents'); return ['Mock item 1','Mock item 2']; },
+      checkLoginStatus: function(){ document.getElementById('out').textContent += '\nCDACoupangAssist.checkLoginStatus called (mock)'; console.log('checkLoginStatus'); return true; },
+      addToCart: function(){ document.getElementById('out').textContent += '\naddToCart called (mock)'; }
+    };
+
+    document.getElementById('cmd-login-status').addEventListener('click', function(){
+      try { if (window.CDAVoiceCommands && window.CDAVoiceCommands.test) window.CDAVoiceCommands.test.processCommand('로그인 상태'); else alert('Extension content script not loaded. Load the extension and open this page under its match.'); } catch(e){ alert(e); }
+    });
+    document.getElementById('cmd-read-cart').addEventListener('click', function(){
+      try { if (window.CDAVoiceCommands && window.CDAVoiceCommands.test) window.CDAVoiceCommands.test.processCommand('장바구니 확인'); else alert('Extension content script not loaded.'); } catch(e){ alert(e); }
+    });
+    document.getElementById('cmd-navigate-2').addEventListener('click', function(){
+      try { if (window.CDAVoiceCommands && window.CDAVoiceCommands.test) window.CDAVoiceCommands.test.processCommand('두 번째'); else alert('Extension content script not loaded.'); } catch(e){ alert(e); }
+    });
+  </script>
+</body>
+</html>
