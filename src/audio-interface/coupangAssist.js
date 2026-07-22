@@ -395,40 +395,49 @@
 
   window.CDACoupangAssist.readCartContents = function() {
     try {
-      // 장바구니 리스트 파싱
+      // 장바구니 리스트 파싱 (우선 헬퍼 findAll 사용)
       var cartSelectors = ['.cart-list', '.cart-items', '#cartList', '.sc-cart-list', '.cart_product_list'];
-      var list = null;
-      for (var i=0;i<cartSelectors.length;i++) { try { var found = document.querySelector(cartSelectors[i]); if (found) { list = found; break; } } catch(e){} }
+      var list = findFirst(cartSelectors) || null;
 
-      // 각각 아이템 셀렉터 시도
       var items = [];
       if (list) {
-        items = Array.from(list.querySelectorAll('li, .cart-item, .item, .sc-cart-item')).map(function(it){
-          var title = (it.querySelector('.product-name, .name, .cart-item-name, .item-name') || it.querySelector('a') || it).innerText || '';
-          return title.trim().replace(/\s+/g,' ');
+        items = Array.from(list.querySelectorAll('li, .cart-item, .item, .sc-cart-item, .cart_row')).map(function(it){
+          try {
+            var titleEl = it.querySelector('.product-name, .name, .cart-item-name, .item-name, a') || it;
+            var title = (titleEl.innerText || titleEl.textContent || '').trim();
+            return title.replace(/\s+/g,' ');
+          } catch(e){ return ''; }
         }).filter(Boolean);
+      }
+
+      // 장바구니 페이지가 아닌 경우: 장바구니 페이지로 이동하도록 안내 (직접 이동은 위험하므로 사용자가 확인하도록 안내)
+      var onCartPage = /\/cart|\/vm\/cart|cart/.test(window.location.pathname);
+      if (!items.length && !onCartPage) {
+        speak('장바구니에 담긴 상품을 확인하려면 장바구니 페이지로 이동합니다. 이동하시겠습니까? 스페이스바를 눌러 장바구니 확인을 다시 시도하세요.');
+        try { window.location.href = 'https://www.coupang.com/vm/cart'; } catch(e) {}
+        return;
       }
 
       // 범용 파싱: 장바구니 페이지에 직접 있을 경우
       if (!items.length) {
-        var rows = Array.from(document.querySelectorAll('[class*="cart"], [id*="cart"], .cart-row, .cart_item'));
+        var rows = Array.from(findAll('[class*="cart"], [id*="cart"], .cart-row, .cart_item') || []);
         rows.forEach(function(r){
           try {
-            var t = (r.querySelector('.product-name, .name, a') || r).innerText || '';
-            t = t.trim(); if (t) items.push(t.replace(/\s+/g,' '));
+            var tEl = r.querySelector('.product-name, .name, a') || r;
+            var t = (tEl.innerText || tEl.textContent || '').trim();
+            if (t) items.push(t.replace(/\s+/g,' '));
           } catch(e){}
         });
       }
 
       if (!items.length) {
-        // 장바구니 페이지로 이동해도 되게 안내
-        speak('장바구니에 담긴 상품을 찾지 못했습니다. 장바구니 페이지로 이동하시겠습니까?');
+        speak('장바구니에 담긴 상품을 찾지 못했습니다. 장바구니 페이지에서 다시 시도해주세요.');
         return;
       }
 
       // 읽어주기
-      var out = items.slice(0,5).map(function(t,i){ return (i+1) + '번 ' + t; }).join('. ');
-      speak('장바구니에 담긴 상품입니다. ' + out + (items.length>5 ? '. 그리고 더 있습니다.' : ''));
+      var out = items.map(function(t,i){ return (i+1) + '번 ' + t; }).join('. ');
+      speak('장바구니에 담긴 상품입니다. ' + out);
       return items;
     } catch (err) {
       console.warn('[CDA][coupangAssist] readCartContents error', err);
