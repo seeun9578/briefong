@@ -29,19 +29,7 @@ function runSearchPipeline() {
     });
     isActive = true;
     chrome.storage.local.set({ isActive: true });
-    if (r.length > 0) {
-      setTimeout(function() {
-        speechSynthesis.cancel();
-        var utt = new SpeechSynthesisUtterance(
-          '검색 결과 ' + r.length + '개를 보여줍니다. ' +
-          r.map(function(p,i){ return (i+1)+'번: '+p.title+(p.price?', '+p.price:''); }).join('. ') +
-          '. 스페이스를 누르고 첫번째, 두번째 하고 말하면 해당 상품으로 이동합니다. ' +
-          '가격순 이라고 하면 가격 낮은 순으로 정렬하고, 비교해줘 라고 하면 AI가 분석합니다.'
-        );
-        utt.lang = 'ko-KR'; utt.rate = 1.0;
-        speechSynthesis.speak(utt);
-      }, 3500);
-    }
+    // 검색 결과 안내 TTS는 mountAccessibilityView 3000ms 타이머가 처리
   };
 
   if (results.length > 0) {
@@ -207,6 +195,19 @@ document.addEventListener('CDA_VIEW_UNMOUNTED', () => {
     chrome.storage.local.set({ isActive: false });
   }
 });
+
+// ── 장바구니 페이지 도착 시 자동 읽기 ───────────────────────────────────
+if (/coupang\.com\/(vp\/)?cart/.test(window.location.href)) {
+  chrome.storage.local.get(['cdaAutoReadCart'], function(r) {
+    if (!r.cdaAutoReadCart) return;
+    chrome.storage.local.remove('cdaAutoReadCart');
+    var doRead = function() {
+      if (window.CDACoupangAssist) window.CDACoupangAssist.readCartContents();
+    };
+    if (document.readyState === 'complete') setTimeout(doRead, 2000);
+    else window.addEventListener('load', function() { setTimeout(doRead, 1500); });
+  });
+}
 
 // ── 상품 페이지 도착 시 자동 리뷰 분석 ──────────────────────────────────
 if (window.location.hostname.includes('coupang.com')) {

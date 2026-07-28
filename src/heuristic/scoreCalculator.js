@@ -141,14 +141,24 @@
     var discM = text.match(/(\d{1,2})\s*%\s*할인/);
     if (discM) feat._discountRate = discM[1];
 
-    // 별점 (4.7, 3.5 형태)
-    var ratingM = text.match(/([1-5])[.,](\d)/);
+    // 별점 — "점" 또는 "/5" suffix 우선, 날짜(2026.06.18) 오염 방지
+    var ratingM =
+      text.match(/([1-5])[.,](\d)\s*점/) ||
+      text.match(/([1-5])[.,](\d)\s*\/\s*5/) ||
+      text.match(/(?:^|[\s\n★])([1-5])[.,](\d)(?!\d)/m);
     if (ratingM) feat._rating = ratingM[1] + '.' + ratingM[2];
 
-    // 리뷰 개수
-    var reviewM = text.match(/([\d,]+)\s*개/);
-    if (reviewM && /리뷰|후기|평가|구매/.test(text)) {
-      feat._reviewCount = parseInt(reviewM[1].replace(/,/g, ''));
+    // 리뷰 개수 — "개입/개당/개월" 등 단위명사 제외, 리뷰 키워드 인접 우선
+    var reviewKeyM =
+      text.match(/(?:리뷰|후기|평가)\s*([\d,]+)\s*개(?!입|당|월|년)/) ||
+      text.match(/([\d,]+)\s*개(?!입|당|월|년)\s*(?:리뷰|후기|평가)/);
+    if (reviewKeyM) {
+      feat._reviewCount = parseInt(reviewKeyM[1].replace(/,/g, ''));
+    } else {
+      var reviewM = text.match(/([\d,]+)\s*개(?!입|당|월|년|일)/);
+      if (reviewM && /리뷰|후기|평가|구매/.test(text)) {
+        feat._reviewCount = parseInt(reviewM[1].replace(/,/g, ''));
+      }
     }
 
     // 배송 정보

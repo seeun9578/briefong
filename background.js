@@ -1,10 +1,10 @@
 /**
  * background.js (Service Worker)
  * - Alt+Z 키보드 단축키 → 접근성 뷰 토글
- * - Claude AI API 프록시 (CORS 우회용)
+ * - Gemini AI API 프록시 (CORS 우회용)
  */
 
-// ⬇️ 여기에 Claude API 키 입력 (팝업에서 안 입력해도 자동 적용됨)
+// ⬇️ 여기에 Gemini API 키 입력 (Google AI Studio에서 발급)
 const CDA_API_KEY = 'YOUR_API_KEY_HERE';
 
 // 확장 로드될 때 키 자동 저장
@@ -16,7 +16,8 @@ if (CDA_API_KEY && CDA_API_KEY !== 'YOUR_API_KEY_HERE') {
 // content script가 Alt+Z를 직접 처리하도록 상태를 공유한다.
 function syncToggleShortcutState() {
   chrome.commands.getAll(function (commands) {
-    var toggleCommand = commands.find(function (item) { return item.name === 'toggle-cda'; });
+    var cmds = commands || [];
+    var toggleCommand = cmds.find(function (item) { return item.name === 'toggle-cda'; });
     chrome.storage.local.set({
       cdaUseAltZContentFallback: !toggleCommand || !toggleCommand.shortcut,
     });
@@ -67,21 +68,46 @@ chrome.omnibox.onInputEntered.addListener(function (text, disposition) {
 // 키보드 단축키 처리
 chrome.commands.onCommand.addListener(function (command, tab) {
   if (command === 'toggle-cda') {
+    var noop = function () { void chrome.runtime.lastError; };
     if (tab && tab.id) {
-      chrome.tabs.sendMessage(tab.id, { action: 'TOGGLE_VIEW', mode: 'product' });
+      chrome.tabs.sendMessage(tab.id, { action: 'TOGGLE_VIEW', mode: 'product' }, noop);
       return;
     }
     chrome.tabs.query({ active: true, currentWindow: true }, function (tabs) {
-      if (tabs[0]) {
-        chrome.tabs.sendMessage(tabs[0].id, { action: 'TOGGLE_VIEW', mode: 'product' });
+      if (tabs && tabs[0]) {
+        chrome.tabs.sendMessage(tabs[0].id, { action: 'TOGGLE_VIEW', mode: 'product' }, noop);
       }
     });
   }
 });
 
-// ── 이미지 base64 변환 후 Claude Vision 호출 ─────────────────────────
+// ── Gemini API 공통 호출 함수 ─────────────────────────────────────────
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=';
+
+function callGemini(apiKey, prompt, maxTokens, callback) {
+  fetch(GEMINI_BASE + apiKey, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { maxOutputTokens: maxTokens || 300 },
+    }),
+  })
+    .then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    })
+    .then(function (data) {
+      callback(null, data.candidates[0].content.parts[0].text);
+    })
+    .catch(function (err) { callback(err, null); });
+}
+
+// callClaude는 하위 호환용 alias
+var callClaude = callGemini;
+
+// ── 이미지 base64 변환 후 Gemini Vision 호출 ─────────────────────────
 async function describeImage(apiKey, imageUrl) {
-  // background에서 이미지 fetch → base64 변환 (CORS 우회)
   const imgRes = await fetch(imageUrl);
   const blob = await imgRes.blob();
   const arrayBuffer = await blob.arrayBuffer();
@@ -91,57 +117,22 @@ async function describeImage(apiKey, imageUrl) {
   const base64 = btoa(binary);
   const mediaType = blob.type || 'image/jpeg';
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
+  const res = await fetch(GEMINI_BASE + apiKey, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: 'claude-haiku-4-5-20251001',
-      max_tokens: 250,
-      messages: [{
-        role: 'user',
-        content: [
-          {
-            type: 'image',
-            source: { type: 'base64', media_type: mediaType, data: base64 },
-          },
-          {
-            type: 'text',
-            text: '이 상품 이미지를 시각장애인에게 설명해주세요. 색상, 형태, 소재, 특징을 2~3문장으로 간결하게 말해주세요. 설명 외 다른 말은 하지 마세요.',
-          },
+      contents: [{
+        parts: [
+          { inlineData: { mimeType: mediaType, data: base64 } },
+          { text: '이 상품 이미지를 시각장애인에게 설명해주세요. 색상, 형태, 소재, 특징을 2~3문장으로 간결하게 말해주세요. 설명 외 다른 말은 하지 마세요.' },
         ],
       }],
+      generationConfig: { maxOutputTokens: 250 },
     }),
   });
 
   const data = await res.json();
-  return data.content[0].text;
-}
-
-// Claude API 공통 호출 함수
-function callClaude(apiKey, prompt, maxTokens, callback) {
-  fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: 'claude-haiku-4-5-20251001',
-      max_tokens: maxTokens || 300,
-      messages: [{ role: 'user', content: prompt }],
-    }),
-  })
-    .then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      return res.json();
-    })
-    .then(function (data) { callback(null, data.content[0].text); })
-    .catch(function (err) { callback(err, null); });
+  return data.candidates[0].content.parts[0].text;
 }
 
 // Claude API 프록시 (content script는 CORS 제한 있어서 background에서 호출)
@@ -303,6 +294,27 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     return true;
   }
 
+  // ── 상품 상세설명 AI 요약 ─────────────────────────────────────────────────
+  if (message.type === 'CDA_CLAUDE_DETAIL') {
+    const { detailText } = message;
+    chrome.storage.local.get(['cdaApiKey'], function(stored) {
+      const key = stored.cdaApiKey || (CDA_API_KEY !== 'YOUR_API_KEY_HERE' ? CDA_API_KEY : null);
+      if (!key) { sendResponse({ success: false, error: 'API 키 없음' }); return; }
+
+      const prompt =
+        '당신은 시각장애인을 위한 쇼핑 보조 AI입니다.\n' +
+        '아래 쿠팡 상품 상세설명을 시각장애인이 듣기 좋도록 핵심만 3~4문장으로 요약하세요.\n' +
+        '주요 스펙, 소재, 용도, 특징 위주로 자연스러운 한국어로만 답하세요. 다른 말은 추가하지 마세요.\n\n' +
+        '[상품 상세설명]\n' + detailText.slice(0, 2000);
+
+      callClaude(key, prompt, 300, function(err, text) {
+        if (err) { sendResponse({ success: false, error: err.message }); return; }
+        sendResponse({ success: true, text: text });
+      });
+    });
+    return true;
+  }
+
   if (message.type !== 'CDA_CLAUDE_REVIEW') return false;
 
   const { reviews, apiKey: msgApiKey, prompt: customPrompt } = message;
@@ -324,29 +336,10 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
       ' 긍정 포인트와 부정 포인트를 포함해주세요.\n\n' + sampleText
     );
 
-    fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-      },
-      body: JSON.stringify({
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 400,
-        messages: [{ role: 'user', content: prompt }],
-      }),
-    })
-      .then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
-      })
-      .then(function (data) {
-        sendResponse({ success: true, text: data.content[0].text });
-      })
-      .catch(function (err) {
-        sendResponse({ success: false, error: err.message });
-      });
+    callGemini(key, prompt, 400, function(err, text) {
+      if (err) { sendResponse({ success: false, error: err.message }); return; }
+      sendResponse({ success: true, text: text });
+    });
   });
 
   return true; // 비동기 sendResponse 유지
