@@ -11,7 +11,7 @@
   ],
 
   "host_permissions": [
-    "https://api.anthropic.com/*",
+    "https://generativelanguage.googleapis.com/*",
     "https://*.coupangcdn.com/*",
     "https://*.coupang.com/*"
   ],

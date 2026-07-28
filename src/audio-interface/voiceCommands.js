@@ -503,10 +503,38 @@
       case 'FOCUS_DETAIL':
         if (document.getElementById('cda-root')) { jumpToRole('detail'); }
         else if (handler) { handler.focusTargetByType('detail'); }
-        else {
-          var detailEl = document.querySelector('[class*="product-detail"], .detail-area, article');
-          speak(detailEl ? '상품 상세: ' + (detailEl.innerText || '').trim().slice(0, 100) + '...' : '상세 정보를 찾지 못했습니다.');
-        }
+        (function() {
+          var DETAIL_SELECTORS = [
+            '[class*="product-detail"]', '[class*="prod-description"]',
+            '[class*="detail-area"]', '#productDetail', '.detail_area',
+            '[class*="item-description"]', 'article'
+          ];
+          var detailEl = null;
+          for (var s = 0; s < DETAIL_SELECTORS.length; s++) {
+            detailEl = document.querySelector(DETAIL_SELECTORS[s]);
+            if (detailEl && (detailEl.innerText || '').trim().length > 50) break;
+          }
+          var detailText = detailEl ? (detailEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
+          if (!detailText) { speak('상세 설명을 찾지 못했습니다. 상품 상세 페이지에서 시도해주세요.'); return; }
+
+          chrome.storage.local.get(['cdaApiKey'], function(result) {
+            if (!result.cdaApiKey) {
+              speak('상품 상세: ' + detailText.slice(0, 150) + '...');
+              return;
+            }
+            speak('상세 설명을 AI로 요약합니다. 잠깐만요.');
+            chrome.runtime.sendMessage(
+              { type: 'CDA_CLAUDE_DETAIL', detailText: detailText },
+              function(response) {
+                if (chrome.runtime.lastError || !response || !response.success) {
+                  speak('상품 상세: ' + detailText.slice(0, 150) + '...');
+                  return;
+                }
+                speak('AI가 요약한 상세 설명입니다. ' + response.text);
+              }
+            );
+          });
+        })();
         break;
 
       case 'REVIEW':
